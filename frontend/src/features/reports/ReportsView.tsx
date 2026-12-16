@@ -4,6 +4,31 @@ import { navigate } from "../../core/router";
 import { Page, Panel, Button } from "../../shared/components/UI";
 import { api } from "../../api";
 
+function getActiveReportSessionId(): string {
+  if (typeof window !== "undefined") {
+    const fromUrl = new URLSearchParams(window.location.search).get("session");
+    if (fromUrl) return fromUrl;
+  }
+  return "00000000-0000-4000-8000-000000000000";
+}
+
+function getLatestSessionSummary(): {
+  questionTitle?: string;
+  passedCount?: number;
+  totalCount?: number;
+  durationFormatted?: string;
+  language?: string;
+  runNumber?: number;
+  securityAlertCount?: number;
+} | null {
+  try {
+    const raw = localStorage.getItem("intervia_latest_report");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
 /* =========================================================================
    Data Types & Mock Records (Kept as fallback for UI richness)
    ========================================================================= */
@@ -108,7 +133,7 @@ function CandidateReportsCenter({ dark }: { dark: boolean }) {
   // --- NEW: Backend State ---
   const [reportsData, setReportsData] = useState<CandidateReportItem[]>(FALLBACK_CANDIDATE_REPORTS);
   const [featuredReport, setFeaturedReport] = useState<any>(null);
-  const sessionId = localStorage.getItem("intervia_session_id") || "demo-session";
+  const sessionId = getActiveReportSessionId();
 
   useEffect(() => {
     api.getStudentReport(sessionId)
@@ -385,11 +410,27 @@ function CandidateReportsCenter({ dark }: { dark: boolean }) {
    Screen 2: Candidate Report Detail
    ========================================================================= */
 function CandidateReportDetail({ dark }: { dark: boolean }) {
-  const sessionId = localStorage.getItem("intervia_session_id") || "demo-session";
+  const sessionId = getActiveReportSessionId();
+  const [report, setReport] = useState<any>(null);
+  const latest = getLatestSessionSummary();
+
+  useEffect(() => {
+    api.getStudentReport(sessionId).then(setReport).catch(() => {});
+  }, [sessionId]);
 
   const handleDownload = () => {
-    window.open(api.downloadPdf(sessionId), "_blank");
+    window.open(api.downloadPdf(sessionId, "student"), "_blank");
   };
+
+  const qTitle = report?.question_title || latest?.questionTitle || "Merge overlapping intervals";
+  const qLang = report?.language || latest?.language || "Python 3.11";
+  const qDur = report?.duration_formatted || latest?.durationFormatted || "00:00";
+  const qScore =
+    report?.total_count !== undefined && report?.total_count > 0
+      ? `${report.passed_count} / ${report.total_count}`
+      : latest?.totalCount !== undefined
+        ? `${latest.passedCount ?? 0} / ${latest.totalCount}`
+        : "—";
 
   return (
     <Page
@@ -424,94 +465,91 @@ function CandidateReportDetail({ dark }: { dark: boolean }) {
 
       <Panel className="detail-overview-panel">
         <div className="overview-left">
-          <small className="overview-eyebrow">BACKEND / PYTHON 3.11</small>
-          <h2 className="overview-problem-title">Merge overlapping intervals</h2>
-          <p className="overview-note">42:18 / Python 3.11 · Input preserved</p>
+          <small className="overview-eyebrow">
+            BACKEND / {qLang.toUpperCase()}
+          </small>
+          <h2 className="overview-problem-title">
+            {qTitle}
+          </h2>
+          <p className="overview-note">
+            {qDur} / {qLang} · {report?.transcript_summary || "Live interview completed."}
+          </p>
         </div>
 
         <div className="overview-metrics-strip">
           <div className="overview-metric">
-            <span className="metric-large-num">8 / 8</span>
+            <span className="metric-large-num">{qScore}</span>
             <span className="metric-sub-lbl">FINAL TESTS PASSED</span>
           </div>
           <div className="overview-metric">
-            <span className="metric-large-num">42:18</span>
+            <span className="metric-large-num">{qDur}</span>
             <span className="metric-sub-lbl">TOTAL DURATION</span>
           </div>
           <div className="overview-metric">
-            <span className="metric-large-num">O(n log n)</span>
-            <span className="metric-sub-lbl">TIME COMPLEXITY</span>
+            <span className="metric-large-num">
+              {report?.questions_attempted?.length || 1}
+            </span>
+            <span className="metric-sub-lbl">QUESTIONS COVERED</span>
           </div>
         </div>
       </Panel>
 
       <div className="detail-feedback-grid">
         <Panel className="feedback-card">
-          <small className="card-eyebrow">STRENGTH / READABILITY</small>
-          <h3>A sound structure, clearly expressed.</h3>
-          <p className="card-body-text">
-            You chose a sorting pass followed by a single scan. Keeping the first interval and appending new pairs keeps the caller’s input unchanged. Your first solution handles the full task contract.
-          </p>
+          <small className="card-eyebrow">STRENGTHS</small>
+          <h3>What went well</h3>
+          <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
+            {(report?.strengths?.length > 0
+              ? report.strengths
+              : [`Worked on ${qTitle} in ${qLang}`]
+            ).map((s: string, i: number) => (
+              <li key={i} className="card-body-text" style={{ marginBottom: 6 }}>{s}</li>
+            ))}
+          </ul>
           <div className="evidence-badge">
-            EVIDENCE / 24:10 · LN 1–14 · RUN #2: 6/8 → RUN #3: 8/8
+            EVIDENCE / {qDur} · {report?.test_runs?.length || 0} TEST RUN(S) · SCORE {qScore}
           </div>
         </Panel>
 
         <Panel className="feedback-card">
-          <small className="card-eyebrow">GROWTH / EDGE CASES</small>
-          <h3>Make boundaries your first test.</h3>
-          <p className="card-body-text">
-            The first implementation missed touching intervals: touching intervals separate. You detected it after feedback: [1,3] and [3,5] should merge. Check equality at the boundary early before the implementation feels finished.
-          </p>
+          <small className="card-eyebrow">GROWTH AREAS</small>
+          <h3>Focus for next round</h3>
+          <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
+            {(report?.weaknesses?.length > 0
+              ? report.weaknesses
+              : ["Review edge cases and boundary inputs before finalizing."]
+            ).map((w: string, i: number) => (
+              <li key={i} className="card-body-text" style={{ marginBottom: 6 }}>{w}</li>
+            ))}
+          </ul>
           <div className="evidence-badge">
-            EVIDENCE / 25:30 · LN 10 · RUN #2: 6/8 → RUN #3: 8/8
+            SESSION / {qLang.toUpperCase()} · {qScore} TESTS PASSED
           </div>
         </Panel>
 
         <Panel className="feedback-card technical-excerpt-card">
-          <small className="card-eyebrow">TECHNICAL EXCERPT</small>
-          <h3>The change that mattered</h3>
-          <div className="code-diff-box">
-            <span className="file-header"># solution.py</span>
-            <div className="diff-line removed">
-              <span>- if start &lt; merged[-1][1]:</span>
+          <small className="card-eyebrow">QUESTIONS &amp; SUBMITTED CODE</small>
+          <h3>Your code &amp; test runs</h3>
+          {(report?.questions_attempted?.length > 0 ? report.questions_attempted : [{ title: qTitle, language: qLang, passed_count: report?.passed_count ?? 0, total_count: report?.total_count ?? 0, latest_code: report?.latest_code || "" }]).map((q: any, idx: number) => (
+            <div key={idx} className="code-diff-box" style={{ marginBottom: 10 }}>
+              <span className="file-header">
+                {idx + 1}. {q.title} ({q.language}) — {q.passed_count} / {q.total_count} passed
+              </span>
+              <pre style={{ margin: "8px 0 0", fontSize: 11.5, lineHeight: 1.45, maxHeight: 150, overflowY: "auto", whiteSpace: "pre-wrap" }}>
+                {q.latest_code || "No code submitted for this question."}
+              </pre>
             </div>
-            <div className="diff-line added">
-              <span>+ if start &lt;= merged[-1][1]:</span>
-            </div>
-            <div className="diff-test-check">
-              <span>[[1, 3], [3, 5]] → [[1, 5]] ✓</span>
-            </div>
-          </div>
-          <p className="card-body-text">
-            Sorting dominates at O(n log n). The comparison and merge scan runs in linear time. This satisfies the submitted approach, not a performance benchmark.
-          </p>
-          <p className="card-footnote">
-            First run passed empty, single, disjoint, overlap, nested, unsorted/non-mutating and failed touching.
-          </p>
+          ))}
         </Panel>
 
         <Panel className="feedback-card habit-card">
           <small className="card-eyebrow">HABIT / NEXT INTERVIEW</small>
-          <h3>Turn the gap into a habit.</h3>
-          
-          <div className="habits-list">
-            <div className="habit-item">
-              <strong>Write a boundary checklist</strong>
-              <p>Before coding: empty, single, nested, touching and unsorted intervals.</p>
-            </div>
-            <div className="habit-item">
-              <strong>Explain your tradeoff</strong>
-              <p>State each heuristic; explain why sorting beats linear time heuristics.</p>
-            </div>
-            <div className="habit-item">
-              <strong>Connect feedback to your next discussion</strong>
-              <p>Talk through equality and input preservation before settling on an implementation.</p>
-            </div>
-          </div>
-
+          <h3>Reflection summary</h3>
+          <p className="card-body-text">
+            {report?.transcript_summary || "Complete a coding session to view your personalized reflection summary."}
+          </p>
           <p className="card-footnote">
-            A candidate feedback report is a reflection aid, not a hiring decision. It helps clarify your conversation for the next round.
+            A candidate feedback report is a reflection aid, not a hiring decision. Private interviewer notes and proctor logs are excluded from this view.
           </p>
         </Panel>
       </div>
@@ -556,7 +594,7 @@ function InterviewerReportsCenter({ dark }: { dark: boolean }) {
 
   // --- NEW: Backend State ---
   const [reportsData, setReportsData] = useState<InterviewerReportItem[]>(FALLBACK_INTERVIEWER_REPORTS);
-  const sessionId = localStorage.getItem("intervia_session_id") || "demo-session";
+  const sessionId = getActiveReportSessionId();
 
   useEffect(() => {
     api.getExecutiveReport(sessionId)
@@ -601,7 +639,7 @@ function InterviewerReportsCenter({ dark }: { dark: boolean }) {
   }, [searchQuery, selectedDate, selectedStatus, reportsData]);
 
   const handleDownloadPDF = (reportId: string) => {
-    window.open(api.downloadPdf(reportId), "_blank");
+    window.open(api.downloadPdf(reportId, "student"), "_blank");
   };
 
   return (
@@ -828,7 +866,24 @@ function InterviewerExecutiveSummary({ dark }: { dark: boolean }) {
   const [showSavedFeedback, setShowSavedFeedback] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  const sessionId = localStorage.getItem("intervia_session_id") || "demo-session";
+  const sessionId = getActiveReportSessionId();
+  const [execData, setExecData] = useState<any>(null);
+  const latestExec = getLatestSessionSummary();
+
+  useEffect(() => {
+    api.getExecutiveReport(sessionId)
+      .then((d) => {
+        setExecData(d);
+        if (d?.human_evaluation) {
+          setSavedEvaluation(d.human_evaluation);
+          setEvaluation(d.human_evaluation);
+        }
+        if (d?.human_notes) {
+          setNotes(d.human_notes);
+        }
+      })
+      .catch(() => {});
+  }, [sessionId]);
 
   const handleSaveEvaluation = async () => {
     if (!evaluation) {
@@ -890,19 +945,32 @@ function InterviewerExecutiveSummary({ dark }: { dark: boolean }) {
 
       <Panel className="executive-readout-banner">
         <div className="task-readout-col">
-          <h2 className="readout-task-title">Merge overlapping intervals</h2>
+          <h2 className="readout-task-title">
+            {execData?.question_title || latestExec?.questionTitle || "Merge overlapping intervals"}
+          </h2>
           <p className="readout-task-desc">
-            Correct final solution. Endpoint handling improved after test feedback.
+            {execData?.transcript_summary ||
+              (latestExec?.totalCount !== undefined
+                ? `Completed in ${latestExec.language || "Python 3.11"} · ${latestExec.passedCount ?? 0} of ${latestExec.totalCount} tests passed · ${latestExec.securityAlertCount ?? 0} security alert(s).`
+                : "Correct final solution. Endpoint handling improved after test feedback.")}
           </p>
         </div>
 
         <div className="executive-metrics-group">
           <div className="exec-metric-item">
-            <span className="exec-metric-val">8 / 8</span>
+            <span className="exec-metric-val">
+              {execData?.total_count !== undefined && execData?.total_count > 0
+                ? `${execData.passed_count} / ${execData.total_count}`
+                : latestExec?.totalCount !== undefined
+                  ? `${latestExec.passedCount ?? 0} / ${latestExec.totalCount}`
+                  : "—"}
+            </span>
             <span className="exec-metric-lbl">FINAL TESTS</span>
           </div>
           <div className="exec-metric-item">
-            <span className="exec-metric-val">42:18</span>
+            <span className="exec-metric-val">
+              {execData?.duration_formatted || latestExec?.durationFormatted || "00:00"}
+            </span>
             <span className="exec-metric-lbl">DURATION</span>
           </div>
           <div className="exec-metric-item">
@@ -934,30 +1002,48 @@ function InterviewerExecutiveSummary({ dark }: { dark: boolean }) {
                 <tbody>
                   <tr>
                     <td className="dimension-col">Correctness</td>
-                    <td className="evidence-col">Final run #4 passes all 8 task tests.</td>
+                    <td className="evidence-col">
+                      {execData?.total_count > 0
+                        ? `Final run passed ${execData.passed_count} of ${execData.total_count} test cases across ${execData.test_runs?.length || 1} run(s).`
+                        : "No test execution recorded yet."}
+                    </td>
+                    <td className="level-col">
+                      <span className={`status-pill ${execData?.total_count > 0 && execData?.passed_count === execData?.total_count ? "demonstrated" : "developing"}`}>
+                        {execData?.total_count > 0 && execData?.passed_count === execData?.total_count ? "Demonstrated" : "Developing"}
+                      </span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="dimension-col">Language &amp; code</td>
+                    <td className="evidence-col">
+                      Implemented in {execData?.language || latestExec?.language || "Python 3.11"} for {execData?.question_title || latestExec?.questionTitle || "problem"}.
+                    </td>
                     <td className="level-col">
                       <span className="status-pill demonstrated">Demonstrated</span>
                     </td>
                   </tr>
                   <tr>
-                    <td className="dimension-col">Algorithm & complexity</td>
-                    <td className="evidence-col">Sort + scan; O(n log n) time and O(n) space.</td>
+                    <td className="dimension-col">Proctor integrity</td>
+                    <td className="evidence-col">
+                      {(execData?.security_alerts?.length || 0) === 0
+                        ? "Zero tab switches, clipboard blocks, or camera alerts recorded."
+                        : `${execData.security_alerts.length} proctor security alert(s) logged during session.`}
+                    </td>
                     <td className="level-col">
-                      <span className="status-pill demonstrated">Demonstrated</span>
+                      <span className={`status-pill ${(execData?.security_alerts?.length || 0) === 0 ? "demonstrated" : "developing"}`}>
+                        {(execData?.security_alerts?.length || 0) === 0 ? "Demonstrated" : "Review"}
+                      </span>
                     </td>
                   </tr>
                   <tr>
-                    <td className="dimension-col">Boundary coverage</td>
-                    <td className="evidence-col">Touching cases failed in run #2; fixed at line 10.</td>
-                    <td className="level-col">
-                      <span className="status-pill developing">Developing</span>
+                    <td className="dimension-col">Shared AI usage</td>
+                    <td className="evidence-col">
+                      {(execData?.shared_ai_messages?.length || 0) === 0
+                        ? "No Shared AI clarification queries requested."
+                        : `${execData.shared_ai_messages.length} Shared AI question(s) audited.`}
                     </td>
-                  </tr>
-                  <tr>
-                    <td className="dimension-col">Input contract</td>
-                    <td className="evidence-col">Copies interval values; non-mutation test passes.</td>
                     <td className="level-col">
-                      <span className="status-pill demonstrated">Demonstrated</span>
+                      <span className="status-pill demonstrated">Logged</span>
                     </td>
                   </tr>
                 </tbody>
@@ -971,22 +1057,24 @@ function InterviewerExecutiveSummary({ dark }: { dark: boolean }) {
 
           <div className="verified-inferred-row">
             <Panel className="evidence-card verified-card">
-              <small className="card-eyebrow">VERIFIED / CODE & EXECUTION</small>
-              <h3>The endpoint revision</h3>
+              <small className="card-eyebrow">VERIFIED / CODE &amp; EXECUTION</small>
+              <h3>Final Submitted Code</h3>
 
               <div className="code-diff-box verified-excerpt-box">
-                <span className="file-header">SOLUTION.PY / LINE 10</span>
-                <div className="code-single-line">
-                  <code>if start &lt;= merged[-1][1]:</code>
-                </div>
+                <span className="file-header">
+                  {(execData?.language || latestExec?.language || "PYTHON").toUpperCase()} · {execData?.question_title || latestExec?.questionTitle || "SESSION"}
+                </span>
+                <pre style={{ margin: "8px 0", fontSize: 11.5, lineHeight: 1.45, maxHeight: 160, overflowY: "auto", whiteSpace: "pre-wrap" }}>
+                  {execData?.latest_code || "No code submitted yet."}
+                </pre>
                 <div className="run-pass-note">
-                  <span>Run #2 6/8 → run #4 8/8</span>
+                  <span>
+                    {execData?.total_count > 0
+                      ? `${execData.passed_count} / ${execData.total_count} passed across ${execData.test_runs?.length || 1} run(s)`
+                      : "No test runs recorded"}
+                  </span>
                 </div>
               </div>
-
-              <p className="card-body-text">
-                Eight cases: empty, single, disjoint, overlap, nested, unsorted/non-mutating, touching and chained touching.
-              </p>
             </Panel>
 
             <Panel className="evidence-card inferred-card">
@@ -994,11 +1082,17 @@ function InterviewerExecutiveSummary({ dark }: { dark: boolean }) {
               <h3>AI-assisted interpretation</h3>
 
               <p className="card-body-text interpretation-body">
-                The revision suggests the candidate can incorporate test feedback. Boundary-case planning may need more deliberate attention.
+                {execData?.transcript_summary || "Complete a session to generate AI interpretation from real interview telemetry."}
               </p>
 
+              {(execData?.strengths?.length > 0 || execData?.weaknesses?.length > 0) && (
+                <p className="card-body-text" style={{ fontSize: 12.5 }}>
+                  <b>Highlights:</b> {[...(execData?.strengths || []), ...(execData?.weaknesses || [])].join(" · ")}
+                </p>
+              )}
+
               <p className="interpretation-disclaimer">
-                Not a verified trait or independent score. Review the code discussion before drawing a conclusion.
+                AI score: {execData?.composite_score || "N/A"}. Not an independent hiring verdict; review evidence before deciding.
               </p>
 
               <div className="model-observation-tag">
@@ -1023,34 +1117,38 @@ function InterviewerExecutiveSummary({ dark }: { dark: boolean }) {
 
         <div className="executive-right-col">
           <Panel className="reconciliation-audit-card">
-            <small className="card-eyebrow">VERIFIED RECONCILIATION EVENTS</small>
-            <h3 className="recovered-title">2m 10s, recovered.</h3>
+            <small className="card-eyebrow">VERIFIED SESSION TELEMETRY</small>
+            <h3 className="recovered-title">
+              {(execData?.security_alerts?.length || 0) === 0
+                ? "Clean session integrity."
+                : `${execData.security_alerts.length} proctor alert(s) logged.`}
+            </h3>
 
             <p className="card-body-text">
-              Network interruption at 24:00–26:10. Local capture continued; reconciliation completed before submission.
+              Live execution, proctor alerts, and Shared AI activity recorded from {execData?.question_title || latestExec?.questionTitle || "this interview"}.
             </p>
 
             <div className="reconciliation-stats-list">
               <div className="reconciliation-stat-row">
-                <span className="stat-label">Code edits</span>
-                <span className="stat-val">46 / 46 reconciled</span>
+                <span className="stat-label">Test runs executed</span>
+                <span className="stat-val">{execData?.test_runs?.length || 0} run(s)</span>
               </div>
               <div className="reconciliation-stat-row">
-                <span className="stat-label">Tab events</span>
-                <span className="stat-val">2 / 2 reconciled</span>
+                <span className="stat-label">Proctor alerts</span>
+                <span className="stat-val">{execData?.security_alerts?.length || 0} event(s)</span>
               </div>
               <div className="reconciliation-stat-row">
-                <span className="stat-label">5s media chunks</span>
-                <span className="stat-val">26 / 26 received</span>
+                <span className="stat-label">Shared AI queries</span>
+                <span className="stat-val">{execData?.shared_ai_messages?.length || 0} query(s)</span>
               </div>
               <div className="reconciliation-stat-row">
-                <span className="stat-label">HMAC-SHA256 chain</span>
-                <span className="stat-val">48 / 48 verified</span>
+                <span className="stat-label">Session duration</span>
+                <span className="stat-val">{execData?.duration_formatted || latestExec?.durationFormatted || "00:00"}</span>
               </div>
             </div>
 
             <p className="reconciliation-footnote">
-              Chain verification supports tamper evidence for recorded events; it cannot prove all activity was captured. Network loss or a tab switch alone is not misconduct.
+              All events are persisted on the backend and included in the exported PDF report.
             </p>
           </Panel>
 
