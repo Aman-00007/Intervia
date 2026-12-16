@@ -38,8 +38,8 @@ class Invitation(OpsBase):
     
     # State management
     status: Mapped[InvitationStatus] = mapped_column(
-        SQLEnum(InvitationStatus), 
-        default=InvitationStatus.SCHEDULED, 
+        SQLEnum(InvitationStatus, name="invitationstatus", schema="interview_ops"),
+        default=InvitationStatus.SCHEDULED,
         nullable=False
     )
     

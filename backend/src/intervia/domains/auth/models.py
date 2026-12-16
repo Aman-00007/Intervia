@@ -25,7 +25,11 @@ class User(VaultBase):
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     
     # Role-based access
-    role: Mapped[UserRole] = mapped_column(SQLEnum(UserRole), default=UserRole.STUDENT, nullable=False)
+    role: Mapped[UserRole] = mapped_column(
+        SQLEnum(UserRole, name="userrole", schema="identity_vault"),
+        default=UserRole.STUDENT,
+        nullable=False,
+    )
     
     # For Recruiters/Admins (as seen in Figma "Organization" field)
     organization_name: Mapped[str | None] = mapped_column(String(255), nullable=True)

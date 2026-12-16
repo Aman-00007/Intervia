@@ -7,9 +7,9 @@ class Settings(BaseSettings):
     # 1. Nebius Token Factory
     NEBIUS_API_KEY: str
     NEBIUS_BASE_URL: str = "https://api.tokenfactory.nebius.com/v1/"
-    NEMOTRON_NANO_MODEL: str = "nvidia/Nemotron-3-Nano-30B-A3B"
-    NEMOTRON_SUPER_MODEL: str = "nvidia/Nemotron-3-Super-120B-A12B"
-    NEMOTRON_ULTRA_MODEL: str = "nvidia/Nemotron-3-Ultra-550B-A55B"
+    NEMOTRON_NANO_MODEL: str = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B"
+    NEMOTRON_SUPER_MODEL: str = "nvidia/nemotron-3-super-120b-a12b"
+    NEMOTRON_ULTRA_MODEL: str = "nvidia/Nemotron-3-Ultra-550b-a55b"
 
     # 2. Shared Supabase PostgreSQL URLs
     VAULT_DATABASE_URL: str
