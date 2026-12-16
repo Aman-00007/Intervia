@@ -99,7 +99,50 @@ export function ConsentScreen() {
   const [matchedIndices, setMatchedIndices] = useState<number[]>([]);
   const [spokenTranscript, setSpokenTranscript] = useState<string>("");
   const [speechMismatch, setSpeechMismatch] = useState<boolean>(false);
+  const [speechStatusNote, setSpeechStatusNote] = useState<string>("");
+  const [useWhisperFallback, setUseWhisperFallback] = useState<boolean>(false);
+  const [mediaStreamVersion, setMediaStreamVersion] = useState<number>(0);
   const recognitionRef = useRef<any>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const transcribingRef = useRef<boolean>(false);
+  const whisperTranscriptRef = useRef<string>("");
+  const evaluateTranscript = useCallback((rawTranscript: string) => {
+    const clean = rawTranscript.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
+    if (!clean) return;
+    setSpokenTranscript(clean);
+
+    const wordsSpoken = clean.split(/\s+/).filter(Boolean);
+    const expandedSpoken: string[] = [];
+    for (const w of wordsSpoken) {
+      if (w === "im") {
+        expandedSpoken.push("i", "am");
+      } else {
+        expandedSpoken.push(w);
+      }
+    }
+
+    const newMatched: number[] = [];
+    let searchFrom = 0;
+    TARGET_WORDS.forEach((targetWord, idx) => {
+      const normTarget = targetWord.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const foundAt = expandedSpoken.indexOf(normTarget, searchFrom);
+      if (foundAt !== -1) {
+        newMatched.push(idx);
+        searchFrom = foundAt + 1;
+      }
+    });
+
+    setMatchedIndices(newMatched);
+
+    if (newMatched.length >= 10) {
+      setSpeechDetected(true);
+      setSpeechMismatch(false);
+    } else if (expandedSpoken.length >= 5 && newMatched.length < 3) {
+      setSpeechMismatch(true);
+    } else if (newMatched.length >= 3) {
+      setSpeechMismatch(false);
+    }
+  }, []);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -150,6 +193,7 @@ export function ConsentScreen() {
       const hasAudio = stream.getAudioTracks().length > 0;
       setCameraActive(hasVideo);
       setMicActive(hasAudio);
+      setMediaStreamVersion((v) => v + 1);
       setDeviceError("");
 
       // Bind webcam to video element
@@ -268,11 +312,18 @@ export function ConsentScreen() {
     };
   }, []);
 
-  // Web Speech Recognition Engine for SmartHire sentence matching
+  // Web Speech Recognition Engine (falls back to backend Whisper in Brave/Firefox)
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || speechDetected || useWhisperFallback) return;
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) return;
+    if (!SpeechRec) {
+      setUseWhisperFallback(true);
+      setSpeechStatusNote("Using local Whisper speech recognition. Read the sentence aloud clearly.");
+      return;
+    }
+
+    let cancelled = false;
+    let stopRetrying = false;
 
     try {
       const recognition = new SpeechRec();
@@ -281,37 +332,25 @@ export function ConsentScreen() {
       recognition.lang = "en-US";
 
       recognition.onresult = (event: any) => {
+        setSpeechStatusNote("");
         let fullTranscript = "";
         for (let i = 0; i < event.results.length; i++) {
           fullTranscript += event.results[i][0].transcript + " ";
         }
-        const clean = fullTranscript.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
-        setSpokenTranscript(clean);
+        evaluateTranscript(fullTranscript);
+      };
 
-        const wordsSpoken = clean.split(/\s+/).filter(Boolean);
-        const newMatched: number[] = [];
-
-        TARGET_WORDS.forEach((targetWord, idx) => {
-          const normTarget = targetWord.toLowerCase().replace(/[^a-z0-9]/g, "");
-          if (wordsSpoken.includes(normTarget)) {
-            newMatched.push(idx);
-          }
-        });
-
-        setMatchedIndices(newMatched);
-
-        // Verification condition: at least 8 key words matched
-        if (newMatched.length >= 8) {
-          setSpeechDetected(true);
-          setSpeechMismatch(false);
-        } else if (wordsSpoken.length >= 5 && newMatched.length < 3) {
-          setSpeechMismatch(true);
+      recognition.onerror = (event: any) => {
+        const errCode = event?.error || "";
+        if (errCode === "network" || errCode === "service-not-allowed" || errCode === "not-allowed") {
+          stopRetrying = true;
+          setUseWhisperFallback(true);
+          setSpeechStatusNote("Browser STT blocked — using local Whisper speech recognition. Read the sentence aloud clearly.");
         }
       };
 
-      recognition.onerror = () => { };
       recognition.onend = () => {
-        if (!speechDetected && recognitionRef.current) {
+        if (!cancelled && !stopRetrying && !speechDetected && recognitionRef.current) {
           try {
             recognitionRef.current.start();
           } catch { }
@@ -320,9 +359,13 @@ export function ConsentScreen() {
 
       recognition.start();
       recognitionRef.current = recognition;
-    } catch { }
+    } catch {
+      setUseWhisperFallback(true);
+      setSpeechStatusNote("Using local Whisper speech recognition. Read the sentence aloud clearly.");
+    }
 
     return () => {
+      cancelled = true;
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
@@ -330,7 +373,95 @@ export function ConsentScreen() {
         recognitionRef.current = null;
       }
     };
-  }, [speechDetected]);
+  }, [evaluateTranscript, speechDetected, useWhisperFallback]);
+
+  // Backend Whisper MediaRecorder fallback when browser Web Speech API is blocked
+  useEffect(() => {
+    if (!useWhisperFallback || speechDetected || !micActive || !streamRef.current) return;
+    const audioTracks = streamRef.current.getAudioTracks();
+    if (audioTracks.length === 0 || typeof MediaRecorder === "undefined") return;
+
+    const audioStream = new MediaStream(audioTracks.map((t) => t.clone()));
+    const candidates = [
+      { mime: "audio/webm;codecs=opus", ext: "webm" },
+      { mime: "audio/webm", ext: "webm" },
+      { mime: "audio/ogg;codecs=opus", ext: "ogg" },
+      { mime: "audio/mp4", ext: "mp4" },
+    ];
+    const picked = candidates.find((c) => MediaRecorder.isTypeSupported(c.mime));
+    const mimeType = picked?.mime || "";
+    const fileExt = picked?.ext || "webm";
+
+    let stopped = false;
+    let cycleTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const startCycle = () => {
+      if (stopped) return;
+      let recorder: MediaRecorder;
+      try {
+        recorder = mimeType
+          ? new MediaRecorder(audioStream, { mimeType })
+          : new MediaRecorder(audioStream);
+      } catch {
+        setSpeechStatusNote("Microphone recording is not supported in this browser.");
+        return;
+      }
+
+      const chunks: Blob[] = [];
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) {
+          chunks.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        if (stopped) return;
+        const blob = new Blob(chunks, { type: mimeType || "audio/webm" });
+        // Immediately start the next clip so no speech is missed
+        startCycle();
+
+        if (blob.size < 1000 || transcribingRef.current) return;
+        transcribingRef.current = true;
+        try {
+          const form = new FormData();
+          form.append("audio", blob, `speech.${fileExt}`);
+          const res = await api.transcribeSpeech(form);
+          if (res?.transcript) {
+            whisperTranscriptRef.current = `${whisperTranscriptRef.current} ${res.transcript}`.trim();
+            evaluateTranscript(whisperTranscriptRef.current);
+          }
+        } catch (err: any) {
+          const msg = err?.message || "Speech transcription request failed";
+          setSpeechStatusNote(`Whisper error: ${msg}`);
+        } finally {
+          transcribingRef.current = false;
+        }
+      };
+
+      recorder.start();
+      cycleTimer = setTimeout(() => {
+        if (recorder.state === "recording") {
+          recorder.stop();
+        }
+      }, 3000);
+    };
+
+    startCycle();
+
+    return () => {
+      stopped = true;
+      if (cycleTimer) clearTimeout(cycleTimer);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch { }
+      }
+      mediaRecorderRef.current = null;
+      audioStream.getTracks().forEach((t) => t.stop());
+    };
+  }, [evaluateTranscript, mediaStreamVersion, micActive, speechDetected, useWhisperFallback]);
 
   // Real-time Facial Proctoring (1 Face required, alert on multiple faces)
   useEffect(() => {
@@ -427,11 +558,12 @@ export function ConsentScreen() {
   }, [cameraActive]);
 
   const handleResetSpeechTest = () => {
+    whisperTranscriptRef.current = "";
     setMatchedIndices([]);
     setSpokenTranscript("");
     setSpeechDetected(false);
     setSpeechMismatch(false);
-    if (recognitionRef.current) {
+    if (recognitionRef.current && !useWhisperFallback) {
       try {
         recognitionRef.current.stop();
         setTimeout(() => {
@@ -824,11 +956,13 @@ export function ConsentScreen() {
                                     {TARGET_WORDS.map((w, idx) => {
                                       const isMatched = matchedIndices.includes(idx);
                                       return (
-                                        <span
-                                          key={idx}
-                                          className={`speech-word-token ${isMatched ? "is-word-green" : "is-word-white"}`}
-                                        >
-                                          {w}{idx === TARGET_WORDS.length - 1 ? "." : " "}
+                                        <span key={idx}>
+                                          <span
+                                            className={`speech-word-token ${isMatched ? "is-word-green" : "is-word-white"}`}
+                                          >
+                                            {w}{idx === TARGET_WORDS.length - 1 ? "." : ""}
+                                          </span>
+                                          {idx < TARGET_WORDS.length - 1 ? " " : ""}
                                         </span>
                                       );
                                     })}
@@ -838,6 +972,12 @@ export function ConsentScreen() {
                                   {spokenTranscript && !speechDetected && (
                                     <div className="spoken-live-transcript-box">
                                       <small>HEARD:</small> <span>"{spokenTranscript}"</span>
+                                    </div>
+                                  )}
+
+                                  {speechStatusNote && !speechDetected && (
+                                    <div className="spoken-live-transcript-box">
+                                      <small>VOICE MODE:</small> <span>{speechStatusNote}</span>
                                     </div>
                                   )}
 
