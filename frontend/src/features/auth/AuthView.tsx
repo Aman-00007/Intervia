@@ -14,6 +14,7 @@ export function AuthView({ screen }: { screen: Screen }) {
   // --- NEW: State for registration fields ---
   const [fullName, setFullName] = useState("");
   const [organizationName, setOrganizationName] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [showPassword, setShowPassword] = useState(false);
@@ -45,9 +46,42 @@ export function AuthView({ screen }: { screen: Screen }) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (register && !termsAccepted) {
-      setError("Please accept the Terms of Service and Privacy Policy.");
-      return;
+    const trimmedEmail = email.trim();
+
+    if (register) {
+      if (fullName.trim().length < 2) {
+        setError("Please enter your full name (at least 2 characters).");
+        return;
+      }
+      if (admin && organizationName.trim().length < 2) {
+        setError("Please enter your organization or team name (at least 2 characters).");
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        setError("Please enter a valid email address.");
+        return;
+      }
+      if (password.length < 12) {
+        setError("Password must be at least 12 characters long.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+      if (!termsAccepted) {
+        setError("Please accept the Terms of Service and Privacy Policy.");
+        return;
+      }
+    } else {
+      if (!trimmedEmail) {
+        setError("Please enter your email address.");
+        return;
+      }
+      if (!password) {
+        setError("Please enter your password.");
+        return;
+      }
     }
 
     setIsSubmitting(true);
@@ -56,19 +90,18 @@ export function AuthView({ screen }: { screen: Screen }) {
     try {
       if (register) {
         if (admin) {
-          // --- MODIFIED: Use real form state ---
           await api.registerRecruiter({ 
-            full_name: fullName || "Admin",
-            organization_name: organizationName || "Company", 
-            email, 
+            full_name: fullName.trim(),
+            organization_name: organizationName.trim(), 
+            email: trimmedEmail, 
             password, 
             terms_accepted: true 
           });
           navigate("/admin/login");
         } else {
           await api.registerStudent({ 
-            full_name: fullName || "Candidate", 
-            email, 
+            full_name: fullName.trim(), 
+            email: trimmedEmail, 
             password, 
             terms_accepted: true 
           });
@@ -76,7 +109,7 @@ export function AuthView({ screen }: { screen: Screen }) {
         }
       } else {
         // LOGIN
-        const data = await api.login({ email, password });
+        const data = await api.login({ email: trimmedEmail, password });
         
         // --- MODIFIED: Save user details for the rest of the app ---
         localStorage.setItem("intervia_token", data.access_token);
@@ -246,6 +279,8 @@ export function AuthView({ screen }: { screen: Screen }) {
               <input
                 type={showConfirmPassword ? "text" : "password"}
                 placeholder="Re-enter your password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
               />
               <button
                 type="button"

@@ -29,7 +29,7 @@ pycrdt-websocket==0.14.2
 websockets==13.1
 tuspyserver==4.2.1
 opencv-python-headless==4.10.0.84
-mediapipe==0.10.14
+mediapipe==0.10.15
 webrtcvad-wheels==2.0.14
 pydub==0.25.1
 numpy==1.26.4
