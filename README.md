@@ -21,7 +21,7 @@
 ## Core Pillars & Key Features
 
 ### 1. The Golden Rule of Identity Isolation (DPDP-Compliant)
-- **Zero PII to AI:** Microsoft Presidio + custom regex scrubbers replace sensitive tokens with deterministic pseudonyms (`[NAME_1]`, `[EMAIL_1]`, `[PHONE_1]`, `[COLLEGE_ID_1]`, `[GITHUB_1]`).
+- **Zero PII to AI:** Microsoft Presidio + custom regex scrubbers replace sensitive tokens with deterministic pseudonyms (`[NAME_1]`, `[EMAIL_1]`, `[PHONE_1]`, `[COLLEGE_ID_1]`, `[GITHUB_1]`) while preserving academic degrees, technical tools, and project titles.
 - **Physical PostgreSQL Schema Isolation:** The database is partitioned into two physically separate schemas:
   - `identity_vault`: Contains real names, emails, phone numbers, bcrypt password hashes, and AES-256-GCM encrypted token maps.
   - `interview_ops`: Contains strictly operational logs, session IDs, scrubbed transcripts, and performance telemetry—**zero PII**.
@@ -30,10 +30,10 @@
 
 ### 2. Hardware Proctoring & Smart Device Onboarding
 - **Granular DPDP Consent:** 4 required opt-in checkboxes initialized to unchecked states. Candidates must review and explicitly accept each policy.
-- **SmartHire Voice Calibration:**
-  - Real-time Web Audio API formant analysis (`AnalyserNode`, 16-band frequency equalizer).
+- **SmartHire Whisper STT Voice Calibration:**
+  - Cross-browser audio capture + backend Whisper STT transcription (`POST /v1/onboarding/transcribe-consent`) alongside Web Audio API formant analysis (`AnalyserNode`, 16-band frequency equalizer).
   - Candidates read the verification phrase aloud: `"I am ready to participate in this technical interview and my audio is clear."`
-  - Words dynamically illuminate from crisp white to glowing emerald green (`.is-word-green`) as natural speech cadence is detected.
+  - Words dynamically illuminate from crisp white to glowing emerald green (`.is-word-green`) only when spoken words match the displayed prompt.
 - **2D YCbCr Solitary Face Proctoring:**
   - Enforces a strict 1-person solitary testing environment.
   - **Curtain & Door Fold False-Positive Suppression:** Evaluates cluster aspect ratio, fill factor ($\ge 0.50$), and luminance variance ($\sigma_Y^2 \ge 250$). Background fabrics and curtain folds lacking facial luminance contrast are filtered out.
@@ -44,6 +44,11 @@
   - Defaults to the physical Laptop Webcam (`findBestCamera`) and Laptop / Bluetooth Microphone (`findBestMic`).
 
 ### 3. Live Proctored Workspace & Sandbox Security
+- **Multi-Language Sandboxed Code Execution & Question Bank:**
+  - Real local/sandboxed execution across **Python, JavaScript (Node), TypeScript, C, C++ 17/20/23, Java, C#, Go, and Rust**, with built-in `TreeNode`/`ListNode` definitions, non-mutation checks, and clean compiler/runtime diagnostics.
+  - **Dedicated Question Bank (`/interviewer/questions`):** Supports manual authoring, PDF/TXT problem parsing, URL import (LeetCode, Codeforces, CodeChef), and bulk JSON test-case uploads (3 visible samples on Run, full hidden suite on Submit).
+- **Live Yjs/WebSocket Synchronization & Shared AI Controls:**
+  - Synchronizes Monaco code, language switches, shared session timer, participant presence, **Video-Only Mode**, and interviewer-controlled **Shared AI** (alerting the interviewer whenever a candidate queries the AI).
 - **Proctored Monaco Editor & Clipboard Lockdown:**
   - Strictly blocks `paste`, `copy`, and `cut` actions at the capture phase, DOM internal `<textarea>` level, and Monaco Command palette level.
   - Clipboard attempts display an instant alert toast and record `CLIPBOARD_RESTRICTED` in the cryptographic HMAC audit chain.
@@ -137,12 +142,13 @@ Intervia/
 │   │   │   │   ├── repository.py       # Identity & DPDP legal consent persistence
 │   │   │   │   ├── service.py          # PII scrubbing orchestration & Nemotron question pipeline
 │   │   │   │   └── router.py           # POST /v1/onboarding/consent, POST /v1/onboarding/prepare
-│   │   │   ├── stage_b_workspace/      # Live collaborative IDE & proctoring context
+│   │   │   ├── stage_b_workspace/      # Live collaborative IDE, Question Bank & proctoring
 │   │   │   │   ├── models.py           # interview_ops.code_submissions, shared_ai_chats
+│   │   │   │   ├── question_bank.py    # Question Bank CRUD, PDF/TXT/URL parsers & JSON test-case loader
 │   │   │   │   ├── schemas.py          # RunCodeRequest, ScreenAnalysisRequest, ScreenAnalysisResponse
 │   │   │   │   ├── repository.py       # Code execution & chat log persistence
-│   │   │   │   ├── service.py          # Judge0 submission dispatcher & Nemotron screen observer
-│   │   │   │   └── router.py           # POST /v1/workspace/run, POST /v1/workspace/screen-analysis
+│   │   │   │   ├── service.py          # Multi-language code runner & Nemotron screen observer
+│   │   │   │   └── router.py           # POST /v1/workspace/run, /submit, /questions/*, /screen-analysis
 │   │   │   ├── stage_c_offline/        # Black box chunk metadata & offline persistence
 │   │   │   │   ├── models.py           # interview_ops.media_chunks
 │   │   │   │   ├── schemas.py          # OfflineChunkMetaRequest, ChunkAckResponse
@@ -157,8 +163,9 @@ Intervia/
 │   │   │   │   └── router.py           # POST /v1/reconnect/sync-chain, PATCH /v1/reconnect/upload-chunk
 │   │   │   └── stage_e_reporting/      # Split report generation & identity join context
 │   │   │       ├── models.py           # interview_ops.reports
+│   │   │       ├── session_store.py    # Persistent multi-question session & telemetry store
 │   │   │       ├── schemas.py          # StudentReportResponse, ExecutiveSummaryResponse
-│   │   │       ├── doc_exporter.py     # WeasyPrint PDF & python-docx document compiler
+│   │   │       ├── doc_exporter.py     # Role-isolated Executive & Candidate PDF/DOCX exporter
 │   │   │       ├── repository.py       # Report persistence & Step 7 controlled identity join
 │   │   │       ├── service.py          # Nemotron 3 Ultra evaluation pipeline & leak scanner
 │   │   │       └── router.py           # POST /v1/reports/generate/*, GET /v1/reports/*, DELETE /v1/reports/dpdp/erase/*
@@ -184,11 +191,11 @@ Intervia/
 │   │       ├── job_compile_reports.py  # Asynchronous Nemotron Ultra report compilation
 │   │       ├── job_level2_recon.py     # Asynchronous media chunk verification & time-lapse
 │   │       └── job_dpdp_retention.py   # Automated 30-day media and 90-day code purge cron
+│   ├── scripts/
+│   │   └── seed_demo_users.py          # Demo interviewer & candidate account seeder
 │   ├── tests/                          # Automated backend test suite
 │   │   ├── conftest.py                 # Async test client & database fixtures
-│   │   ├── integration/                # Bounded context integration test cases
-│   │   └── e2e_cli_simulator.py       # Candidate & recruiter interview session simulator
-│   ├── test_auth_and_system.py         # End-to-end 8-point system test suite
+│   │   └── integration/                # Auth/RBAC, HMAC, PII, Workspace, Question Bank & Reporting tests
 │   ├── requirements.txt                # Production Python dependencies
 │   ├── pyproject.toml                  # Project packaging & tooling configuration
 │   ├── alembic.ini                     # Alembic migration configuration
@@ -328,33 +335,16 @@ Intervia/
 
 ---
 
-### Step 3: Run End-to-End System Tests
+### Step 3: Run Backend Integration & Security Tests
 
-Verify the complete integration pipeline (Auth, Invitations, Code Verification, Consent Recording, and NVIDIA Nemotron Screen Analysis):
+Run the `pytest` suite covering Auth/RBAC, HMAC tamper detection, Presidio PII isolation, multi-language code execution, Question Bank parsing, and role-isolated PDF reporting:
 
-```powershell
-$env:PYTHONIOENCODING="utf-8"
-python backend/test_auth_and_system.py
+```bash
+cd backend
+PYTHONPATH=src .venv/bin/python -m pytest -v
 ```
 
-Expected output:
-```text
-Testing Recruiter Registration with email: recruiter_xxx@intervia.io
-Register Recruiter Status: 201
-Testing Recruiter Login...
-Login Recruiter Status: 200
-Get Me Status: 200
-Testing Create Interview Invitation...
-Create Invitation Status: 201
-Verify Code Status: 200
-Testing Candidate Registration...
-Register Candidate Status: 201
-Consent Submission Status: 200
-Testing NVIDIA Nemotron live screen analysis...
-Screen Analysis Status: 200
-
-ALL 8 CORE SYSTEM TESTS PASSED SUCCESSFULLY!
-```
+Expected: **19 passed** across `tests/integration/`.
 
 ---
 
