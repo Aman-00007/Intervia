@@ -18,6 +18,7 @@ class CRDTWorkspaceRoom:
         self.ytext = self.ydoc.get("monaco_editor", type=Text)
         self.clients: set[WebSocket] = set()
         self.pre_gap_snapshot: str = ""
+        self.latest_text_code: str = ""
         self._lock = asyncio.Lock()
 
     def get_current_code(self) -> str:
@@ -38,6 +39,20 @@ class CRDTWorkspaceRoom:
             if client is not sender:
                 try:
                     await client.send_bytes(update_bytes)
+                except Exception:
+                    dead_clients.append(client)
+
+        for dead in dead_clients:
+            self.clients.discard(dead)
+
+    async def apply_text_update(self, payload_text: str, sender: WebSocket | None = None) -> None:
+        """Stores latest text/JSON editor payload and broadcasts to all other peers."""
+        self.latest_text_code = payload_text
+        dead_clients: list[WebSocket] = []
+        for client in self.clients:
+            if client is not sender:
+                try:
+                    await client.send_text(payload_text)
                 except Exception:
                     dead_clients.append(client)
 
@@ -68,13 +83,22 @@ class YjsCRDTHub:
         logger.info("yjs_client_connected", session_id=session_id, active_peers=len(room.clients))
 
         try:
-            # Push the full current CRDT state immediately upon connection/reconnection
-            initial_state = room.ydoc.get_update()
-            await websocket.send_bytes(initial_state)
+            # Push latest text snapshot if available, otherwise initial CRDT bytes
+            if room.latest_text_code:
+                await websocket.send_text(room.latest_text_code)
+            else:
+                initial_state = room.ydoc.get_update()
+                if initial_state:
+                    await websocket.send_bytes(initial_state)
 
             while True:
-                update_bytes = await websocket.receive_bytes()
-                await room.apply_binary_update(update_bytes, sender=websocket)
+                message = await websocket.receive()
+                if message.get("type") == "websocket.disconnect":
+                    break
+                if message.get("bytes") is not None:
+                    await room.apply_binary_update(message["bytes"], sender=websocket)
+                elif message.get("text") is not None:
+                    await room.apply_text_update(message["text"], sender=websocket)
         except WebSocketDisconnect:
             room.mark_offline_snapshot()
             logger.info("yjs_client_disconnected", session_id=session_id)

@@ -9,58 +9,62 @@ function getAppTheme(): "light" | "dark" {
 export function MonacoEditor({
   value,
   onChange,
+  sessionId,
+  language = "python",
   preventClipboard = false,
   onClipboardBlocked,
 }: {
   value: string;
   onChange: (value: string) => void;
+  sessionId?: string;
+  language?: string;
   preventClipboard?: boolean;
   onClipboardBlocked?: (action: string) => void;
 }) {
   const [theme, setTheme] = useState<"light" | "dark">(() => getAppTheme());
   const [clipboardWarning, setClipboardWarning] = useState<string>("");
-  
-  // --- NEW: WebSocket State for Real-time Collaboration ---
+
   const wsRef = useRef<WebSocket | null>(null);
   const isRemoteUpdate = useRef(false);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
-  // --- NEW: Connect to Yjs WebSocket on mount ---
+  // Connect to Yjs / Workspace Code Sync WebSocket
   useEffect(() => {
-    const sessionId = localStorage.getItem("intervia_session_id") || "demo-session";
-    // Connect to the backend WebSocket endpoint for Yjs sync
-    const ws = new WebSocket(`ws://localhost:8000/v1/workspace/ws/yjs/${sessionId}`);
+    const activeSessionId = sessionId || localStorage.getItem("intervia_session_id") || "00000000-0000-4000-8000-000000000000";
+    const ws = new WebSocket(`ws://localhost:8000/v1/workspace/ws/yjs/${activeSessionId}`);
     wsRef.current = ws;
 
-    ws.onopen = () => {
-      console.log("Connected to Yjs Editor Sync");
-    };
-
     ws.onmessage = (event) => {
-      if (typeof event.data === "string") {
-        // Flag that this update came from the server, not the user typing
-        isRemoteUpdate.current = true;
-        onChange(event.data); 
+      if (typeof event.data !== "string") return;
+      try {
+        const parsed = JSON.parse(event.data);
+        if (parsed?.type === "CODE_SYNC" && typeof parsed.code === "string") {
+          isRemoteUpdate.current = true;
+          onChangeRef.current(parsed.code);
+          return;
+        }
+      } catch {
+        // Plain text fallback
       }
+      isRemoteUpdate.current = true;
+      onChangeRef.current(event.data);
     };
 
     return () => {
       ws.close();
     };
-  }, [onChange]);
+  }, [sessionId]);
 
-  // --- NEW: Handle Local Changes and Broadcast ---
+  // Handle Local Changes and Broadcast
   const handleEditorChange = (nextValue: string | undefined) => {
     const val = nextValue ?? "";
-    
-    // Always update local state
-    onChange(val);
-    
-    // Only send to backend if the change originated from THIS user
+    onChangeRef.current(val);
+
     if (!isRemoteUpdate.current && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(val);
+      wsRef.current.send(JSON.stringify({ type: "CODE_SYNC", code: val }));
     }
-    
-    // Reset the remote update flag
+
     isRemoteUpdate.current = false;
   };
 
@@ -180,7 +184,7 @@ export function MonacoEditor({
       )}
       <Editor
         height="420px"
-        language="python"
+        language={language}
         value={value}
         theme={activeTheme}
         onChange={handleEditorChange} // <-- MODIFIED: Using our new wrapped handler
