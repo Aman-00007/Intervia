@@ -9,7 +9,9 @@ import {
   setCandidateAIVisibility,
 } from "../../core/interviewSettings";
 import { MonacoEditor } from "./MonacoEditor";
-import { TestResultsConsole } from "./TestResultsConsole";
+import { TestCaseItem, TestResultsConsole } from "./TestResultsConsole";
+import { QuestionItem, QuestionManagerModal } from "./QuestionManagerModal";
+import { WORKSPACE_LANGUAGES, getLanguageConfig } from "./languages";
 import { useAntiCheatSandbox } from "./hooks/useAntiCheatSandbox";
 import { HmacLogEntry, securityAuditLogger } from "../offline/HmacChainLogger";
 // --- NEW IMPORTS FOR BLACK BOX ---
@@ -51,8 +53,10 @@ export function WorkspaceView({
   const isInterviewer = screen === "interviewer-workspace";
   const isCandidateShared = screen === "candidate-shared" || (!isInterviewer && candidateVisible);
 
-  // GET REAL SESSION ID FROM LOCAL STORAGE
-  const sessionId = localStorage.getItem("intervia_session_id") || "00000000-0000-4000-8000-000000000000";
+  // Use URL ?session=<uuid> when provided, otherwise shared live room so interviewer & candidate browsers connect to the same room
+  const sessionId =
+    (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("session") : null) ||
+    "00000000-0000-4000-8000-000000000000";
 
   return (
     <WebSocketProvider sessionId={sessionId}>
@@ -74,58 +78,289 @@ function WorkspaceContent({
   shared: boolean;
   sessionId: string;
 }) {
-  const [code, setCode] = useState(`def merge_intervals(intervals):
-    ordered = sorted(intervals, key=lambda pair: pair[0])
-    merged = [ordered[0][:]]
-
-    for start, end in ordered[1:]:
-        if start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end])
-
-    return merged`);
+  const [code, setCode] = useState(`def merge_intervals(intervals: list[list[int]]) -> list[list[int]]:
+    # Write your solution here
+    pass`);
   const [microphoneEnabled, setMicrophoneEnabled] = useState(true);
   const [cameraEnabled, setCameraEnabled] = useState(true);
   const [sharingEnabled, setSharingEnabled] = useState(getCandidateAIVisibility());
-  const [candidateShowAI, setCandidateShowAI] = useState(true);
   const candidateWorkspace = !interviewer;
+
+  const [editorLanguage, setEditorLanguage] = useState<string>("python");
+  const activeLangConfig = getLanguageConfig(editorLanguage);
+  const [testResults, setTestResults] = useState<TestCaseItem[] | undefined>(undefined);
+  const [testStdout, setTestStdout] = useState("");
+  const [testStderr, setTestStderr] = useState("");
+  const [testExecMs, setTestExecMs] = useState<number | undefined>(undefined);
+  const [runNumber, setRunNumber] = useState(0);
+  const [runMode, setRunMode] = useState<"sample" | "submit">("sample");
+  const [sharedMessages, setSharedMessages] = useState<Array<{ sender: string; prompt: string; response: string }>>([]);
+  const [sharedAiInput, setSharedAiInput] = useState("");
+  const [sharedAiLoading, setSharedAiLoading] = useState(false);
+  const [codingWindowOpen, setCodingWindowOpen] = useState(false);
+  const [questionModalOpen, setQuestionModalOpen] = useState(false);
+  const [activeQuestion, setActiveQuestion] = useState<QuestionItem | null>(null);
+  const [startedAtMs, setStartedAtMs] = useState<number | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [interviewerOnline, setInterviewerOnline] = useState(interviewer);
+  const [candidateOnline, setCandidateOnline] = useState(!interviewer);
+  const [sessionEndedSummary, setSessionEndedSummary] = useState<any>(null);
+  const [candidateSubmitResult, setCandidateSubmitResult] = useState<{
+    questionTitle: string;
+    passedCount: number;
+    totalCount: number;
+    executionTimeMs: number;
+    passed: boolean;
+  } | null>(null);
+  const [liveAlertPopup, setLiveAlertPopup] = useState<{ kind: "ai" | "security" | "submit"; title: string; detail: string } | null>(null);
+  const alertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (sessionEndedSummary || !startedAtMs) {
+      if (!startedAtMs) setElapsedSeconds(0);
+      return;
+    }
+    const syncTick = () => {
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)));
+    };
+    syncTick();
+    const timer = setInterval(syncTick, 1000);
+    return () => clearInterval(timer);
+  }, [sessionEndedSummary, startedAtMs]);
+
+  const formatElapsed = (secs: number) => {
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  };
+
+  const triggerInterviewerPopup = (kind: "ai" | "security" | "submit", title: string, detail: string) => {
+    setLiveAlertPopup({ kind, title, detail });
+    if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
+  };
 
   const [approvedClarification, setApprovedClarification] = useState(
     "Closed intervals [1,3] and [3,5] share an endpoint and belong in one interval."
   );
   const [nemotronOutput, setNemotronOutput] = useState(
-    "Run #2: 6/8 verified. Endpoint equality is not covered by the current comparison. Ask the candidate to explain the boundary contract."
+    "Click 'Run tests →' or ask Nemotron 3 below to analyze the candidate's live code and test execution trace."
   );
   const [nemotronLoading, setNemotronLoading] = useState(false);
   const [nemotronPrompt, setNemotronPrompt] = useState("");
   const [stagedToast, setStagedToast] = useState("");
   const [privateNote, setPrivateNote] = useState("");
 
-  // --- NEW: BLACK BOX STATE ---
-  const [isWifiOffline, setIsWifiOffline] = useState(false);
+  // --- NEW: REAL OFFLINE / NETWORK STATE ---
+  const [isWifiOffline, setIsWifiOffline] = useState(() =>
+    typeof navigator !== "undefined" ? !navigator.onLine : false
+  );
   const recorderRef = useRef<MediaRecorderSync | null>(null);
+  const aiWsRef = useRef<WebSocket | null>(null);
 
-  // --- CONNECT YJS & WEBRTC WEBSOCKETS ---
   useEffect(() => {
-    // 1. Yjs Collaborative Editor Sync
-    const yjsWs = new WebSocket(`ws://localhost:8000/v1/workspace/ws/yjs/${sessionId}`);
-    yjsWs.onopen = () => console.log("Yjs WS Connected");
-    yjsWs.onmessage = (event) => {
-      console.log("Yjs Update received");
+    const handleOffline = () => {
+      setIsWifiOffline(true);
+      try {
+        localStorage.setItem(`intervia_offline_code_${sessionId}`, code);
+      } catch { }
+    };
+    const handleOnline = () => {
+      setIsWifiOffline(false);
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [code, sessionId]);
+
+  // --- CONNECT SHARED AI & WEBRTC WEBSOCKETS (with auto-reconnect) ---
+  useEffect(() => {
+    const role = interviewer ? "INTERVIEWER" : "CANDIDATE";
+    let closedByCleanup = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let webrtcWs: WebSocket | null = null;
+
+    const connectSockets = () => {
+      if (closedByCleanup) return;
+      const aiWs = new WebSocket(`ws://localhost:8000/v1/workspace/ws/ai/${sessionId}/${role}`);
+      aiWsRef.current = aiWs;
+
+      aiWs.onopen = () => {
+        if (typeof navigator === "undefined" || navigator.onLine) {
+          setIsWifiOffline(false);
+        }
+      };
+
+      aiWs.onclose = () => {
+        if (closedByCleanup) return;
+        setIsWifiOffline(true);
+        reconnectTimer = setTimeout(connectSockets, 3000);
+      };
+
+      aiWs.onerror = () => {
+        if (!closedByCleanup) setIsWifiOffline(true);
+      };
+
+      aiWs.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === "AI_SHARING_STATE") {
+            setSharingEnabled(Boolean(msg.is_shared));
+            if (!interviewer) {
+              setCandidateAIVisibility(Boolean(msg.is_shared));
+            }
+            if (typeof msg.approved_clarification === "string" && msg.approved_clarification) {
+              setApprovedClarification(msg.approved_clarification);
+            }
+            if (Array.isArray(msg.shared_messages)) {
+              setSharedMessages(msg.shared_messages);
+            }
+            if (msg.latest_tests) {
+              setTestResults(msg.latest_tests.tests);
+              setTestStdout(msg.latest_tests.stdout || "");
+              setTestStderr(msg.latest_tests.stderr || "");
+              setTestExecMs(msg.latest_tests.execution_time_ms);
+              setRunNumber((n) => Math.max(n, 1));
+            }
+            if (typeof msg.coding_window_open === "boolean") {
+              setCodingWindowOpen(msg.coding_window_open);
+            }
+            if (msg.active_question) {
+              setActiveQuestion(msg.active_question);
+            }
+            if (typeof msg.editor_language === "string" && msg.editor_language) {
+              setEditorLanguage(msg.editor_language);
+            }
+            if (typeof msg.started_at_ms === "number" && msg.started_at_ms > 0) {
+              setStartedAtMs(msg.started_at_ms);
+            } else if (msg.started_at_ms === null) {
+              setStartedAtMs(null);
+            }
+            if (typeof msg.interviewer_online === "boolean") {
+              setInterviewerOnline(msg.interviewer_online);
+            }
+            if (typeof msg.candidate_online === "boolean") {
+              setCandidateOnline(msg.candidate_online);
+            }
+            if (msg.session_ended && !interviewer) {
+              const summary = msg.session_summary || {};
+              try {
+                localStorage.setItem("intervia_latest_report", JSON.stringify(summary));
+              } catch { }
+              setSessionEndedSummary(summary);
+            }
+          } else if (msg.type === "PRESENCE_STATE") {
+            if (typeof msg.interviewer_online === "boolean") {
+              setInterviewerOnline(msg.interviewer_online);
+            }
+            if (typeof msg.candidate_online === "boolean") {
+              setCandidateOnline(msg.candidate_online);
+            }
+            if (typeof msg.started_at_ms === "number" && msg.started_at_ms > 0) {
+              setStartedAtMs(msg.started_at_ms);
+            } else if (msg.started_at_ms === null) {
+              setStartedAtMs(null);
+            }
+          } else if (msg.type === "SESSION_ENDED" && !interviewer) {
+            const summary = msg.summary || {};
+            try {
+              localStorage.setItem("intervia_latest_report", JSON.stringify(summary));
+            } catch { }
+            if (activeStreamRef.current) {
+              activeStreamRef.current.getTracks().forEach((t) => t.stop());
+            }
+            setSessionEndedSummary(summary);
+          } else if (msg.type === "LANGUAGE_STATE" && typeof msg.language === "string") {
+            setEditorLanguage(msg.language);
+            if (typeof msg.code === "string") {
+              setCode(msg.code);
+            }
+          } else if (msg.type === "CODING_WINDOW_STATE") {
+            setCodingWindowOpen(Boolean(msg.coding_window_open));
+            if (msg.active_question) {
+              setActiveQuestion(msg.active_question);
+            }
+            if (typeof msg.editor_language === "string" && msg.editor_language) {
+              setEditorLanguage(msg.editor_language);
+            }
+          } else if (msg.type === "ACTIVE_QUESTION_STATE" && msg.active_question) {
+            setActiveQuestion(msg.active_question);
+            setTestResults(undefined);
+            setRunNumber(0);
+            const nextCode =
+              editorLanguage === "javascript"
+                ? msg.active_question.starter_js
+                : msg.active_question.starter_python;
+            if (nextCode) setCode(nextCode);
+          } else if (msg.type === "TEST_RESULTS" && msg.results) {
+            setTestResults(msg.results.tests);
+            setTestStdout(msg.results.stdout || "");
+            setTestStderr(msg.results.stderr || "");
+            setTestExecMs(msg.results.execution_time_ms);
+            if (msg.results.mode === "submit" || msg.results.mode === "sample") {
+              setRunMode(msg.results.mode);
+            }
+            setRunNumber((n) => n + 1);
+            if (interviewer && msg.results.mode === "submit") {
+              const qName = (msg.results.questionTitle || activeQuestion?.title || "Current Question").replace(/^Title:\s*/i, "");
+              triggerInterviewerPopup(
+                "submit",
+                `Candidate Submitted: ${qName}`,
+                `${msg.results.passed_count} / ${msg.results.total_count} hidden & sample tests passed (${msg.results.execution_time_ms} ms).`
+              );
+            }
+          } else if (msg.type === "SHARED_AI_MESSAGE") {
+            if (Array.isArray(msg.shared_messages)) {
+              setSharedMessages(msg.shared_messages);
+            } else if (msg.entry) {
+              setSharedMessages((prev) => [...prev, msg.entry]);
+            }
+            if (interviewer && msg.entry?.sender === "CANDIDATE") {
+              triggerInterviewerPopup(
+                "ai",
+                "🤖 Candidate Asked Shared AI",
+                `"${msg.entry.prompt}"`
+              );
+            }
+          } else if (msg.type === "SECURITY_ALERT" && interviewer) {
+            const evtLabel = String(msg.event_type || "SECURITY_EVENT").replace(/_/g, " ");
+            triggerInterviewerPopup(
+              "security",
+              `🚨 Proctor Alert: ${evtLabel}`,
+              msg.detail || "Candidate triggered an anti-cheat rule."
+            );
+            setSecurityAlerts((prev) => [
+              {
+                sequenceId: prev.length + 1,
+                timestamp: msg.timestamp || new Date().toISOString(),
+                eventType: msg.event_type || "SECURITY_EVENT",
+                payload: JSON.stringify({ detail: msg.detail || "" }),
+                previousHash: prev[0]?.currentHash || "0000",
+                currentHash: `ws-${Date.now()}`,
+              },
+              ...prev,
+            ]);
+          }
+        } catch {
+          // ignore malformed ws message
+        }
+      };
+
+      webrtcWs = new WebSocket(`ws://localhost:8000/v1/workspace/ws/webrtc/${sessionId}`);
     };
 
-    // 2. WebRTC Signaling
-    const webrtcWs = new WebSocket(`ws://localhost:8000/v1/workspace/ws/webrtc/${sessionId}`);
-    webrtcWs.onmessage = (event) => {
-      console.log("WebRTC Signal received");
-    };
+    connectSockets();
 
     return () => {
-      yjsWs.close();
-      webrtcWs.close();
+      closedByCleanup = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      aiWsRef.current?.close();
+      aiWsRef.current = null;
+      webrtcWs?.close();
     };
-  }, [sessionId]);
+  }, [interviewer, sessionId]);
 
   // Tab Switch Security & Proctor Sandbox (HackerRank-style)
   const {
@@ -148,6 +383,15 @@ function WorkspaceContent({
         timestamp: entry.timestamp,
         details: JSON.parse(entry.payload),
       }).catch(console.error);
+      if (aiWsRef.current && aiWsRef.current.readyState === WebSocket.OPEN) {
+        const parsed = JSON.parse(entry.payload || "{}");
+        aiWsRef.current.send(JSON.stringify({
+          type: "SECURITY_ALERT",
+          event_type: entry.eventType,
+          detail: parsed.reason || parsed.action || `Candidate triggered ${entry.eventType}`,
+          timestamp: entry.timestamp,
+        }));
+      }
     }
   });
 
@@ -155,6 +399,175 @@ function WorkspaceContent({
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const activeStreamRef = useRef<MediaStream | null>(null);
   const [localCamActive, setLocalCamActive] = useState(false);
+  const [cameraBusyOnHost, setCameraBusyOnHost] = useState(false);
+  const [cameraProctorWarning, setCameraProctorWarning] = useState<{
+    type: "CAMERA_HIDDEN" | "FACE_NOT_DETECTED" | "MULTIPLE_FACES";
+    title: string;
+    detail: string;
+  } | null>(null);
+  const faceMonitorCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const missStreakRef = useRef(0);
+  const lastCamAlertAtRef = useRef(0);
+
+  // Candidate Camera-Hidden & Face-Detection Proctoring
+  useEffect(() => {
+    if (!candidateWorkspace || typeof window === "undefined") return;
+
+    const notifyInterviewer = (eventType: string, detail: string) => {
+      const now = Date.now();
+      if (now - lastCamAlertAtRef.current < 12000) return;
+      lastCamAlertAtRef.current = now;
+      if (aiWsRef.current && aiWsRef.current.readyState === WebSocket.OPEN) {
+        aiWsRef.current.send(JSON.stringify({
+          type: "SECURITY_ALERT",
+          event_type: eventType,
+          detail,
+          timestamp: new Date().toISOString(),
+        }));
+      }
+      api.logSecurityEvent({
+        session_id: sessionId,
+        event_type: eventType,
+        timestamp: new Date().toISOString(),
+        details: { detail },
+      }).catch(() => {});
+    };
+
+    if (!cameraEnabled) {
+      const detail = "Candidate turned off or hid their camera during the live interview.";
+      setCameraProctorWarning({
+        type: "CAMERA_HIDDEN",
+        title: "Camera Is Hidden / Turned Off",
+        detail: "Your camera must remain on and visible throughout the interview. Please re-enable your camera.",
+      });
+      notifyInterviewer("CAMERA_HIDDEN", detail);
+      return;
+    }
+    if (!localCamActive) {
+      return;
+    }
+
+    if (!faceMonitorCanvasRef.current) {
+      faceMonitorCanvasRef.current = document.createElement("canvas");
+    }
+
+    const interval = setInterval(async () => {
+      const video = localVideoRef.current;
+      if (!video || video.readyState < 2 || video.paused || video.ended) return;
+
+      try {
+        const canvas = faceMonitorCanvasRef.current!;
+        const w = 160;
+        const h = 120;
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+
+        ctx.drawImage(video, 0, 0, w, h);
+        const data = ctx.getImageData(0, 0, w, h).data;
+
+        let brightnessSum = 0;
+        let totalSkin = 0;
+        const colHist = new Uint16Array(w);
+
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const idx = (y * w + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            brightnessSum += (r + g + b) / 3;
+
+            const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+            const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+            if (cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173) {
+              totalSkin++;
+              colHist[x]++;
+            }
+          }
+        }
+
+        const avgBrightness = brightnessSum / (w * h);
+        if (avgBrightness < 14) {
+          missStreakRef.current += 1;
+          if (missStreakRef.current >= 2) {
+            const detail = "Candidate's camera lens appears covered or obstructed (dark frame).";
+            setCameraProctorWarning({
+              type: "CAMERA_HIDDEN",
+              title: "Camera Appears Covered or Obstructed",
+              detail: "We cannot see you clearly. Please uncover your camera and ensure proper lighting.",
+            });
+            notifyInterviewer("CAMERA_HIDDEN", detail);
+          }
+          return;
+        }
+
+        let faceDetected = totalSkin >= 220;
+        let multiFace = false;
+
+        if ("FaceDetector" in window) {
+          try {
+            const detector = new (window as any).FaceDetector({ fastMode: true, maxDetectedFaces: 5 });
+            const faces = await detector.detect(video);
+            if (faces && faces.length !== undefined) {
+              faceDetected = faces.length >= 1;
+              multiFace = faces.length > 1;
+            }
+          } catch {
+            // Fall back to YCbCr skin-tone check
+          }
+        } else if (faceDetected) {
+          const peaks: number[] = [];
+          for (let x = 12; x < w - 12; x++) {
+            if (
+              colHist[x] > 16 &&
+              colHist[x] > colHist[x - 1] &&
+              colHist[x] > colHist[x + 1] &&
+              colHist[x] > colHist[x - 2] &&
+              colHist[x] > colHist[x + 2]
+            ) {
+              if (peaks.length === 0 || x - peaks[peaks.length - 1] > 26) {
+                peaks.push(x);
+              }
+            }
+          }
+          multiFace = peaks.length >= 3;
+        }
+
+        if (multiFace) {
+          missStreakRef.current += 1;
+          if (missStreakRef.current >= 2) {
+            const detail = "Multiple faces detected in candidate's camera frame.";
+            setCameraProctorWarning({
+              type: "MULTIPLE_FACES",
+              title: "Multiple People Detected",
+              detail: "Only the candidate may be present in the camera frame during this interview.",
+            });
+            notifyInterviewer("MULTIPLE_FACES", detail);
+          }
+        } else if (!faceDetected) {
+          missStreakRef.current += 1;
+          if (missStreakRef.current >= 2) {
+            const detail = "No face detected in candidate's camera frame.";
+            setCameraProctorWarning({
+              type: "FACE_NOT_DETECTED",
+              title: "Face Not Detected in Camera",
+              detail: "Please stay centered in front of your camera so your face remains visible.",
+            });
+            notifyInterviewer("FACE_NOT_DETECTED", detail);
+          }
+        } else {
+          missStreakRef.current = 0;
+          setCameraProctorWarning(null);
+        }
+      } catch {
+        // ignore transient canvas read errors
+      }
+    }, 1200);
+
+    return () => clearInterval(interval);
+  }, [cameraEnabled, candidateWorkspace, localCamActive, sessionId]);
 
   const toggleMicrophone = () => {
     setMicrophoneEnabled((prev) => {
@@ -227,6 +640,7 @@ function WorkspaceContent({
         };
 
         const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        setCameraBusyOnHost(false);
         activeStream = stream;
         activeStreamRef.current = stream;
         stream.getAudioTracks().forEach((track) => {
@@ -247,8 +661,11 @@ function WorkspaceContent({
         recorderRef.current = new MediaRecorderSync();
         recorderRef.current.start(stream);
 
-      } catch (err) {
+      } catch (err: any) {
         console.warn("Workspace camera fallback to still photo:", err);
+        if (err?.name === "NotReadableError" || err?.name === "AbortError" || err?.name === "TrackStartError") {
+          setCameraBusyOnHost(true);
+        }
         setLocalCamActive(false);
       }
     }
@@ -317,24 +734,63 @@ function WorkspaceContent({
 
   const [isRunningCode, setIsRunningCode] = useState(false);
 
-  const handleRunCode = async () => {
+  const handleRunCode = async (mode: "sample" | "submit" = "sample") => {
     setIsRunningCode(true);
+    setRunMode(mode);
     try {
-      const res = await api.runCode({
+      const res = await api.runTests({
         session_id: sessionId,
-        language: "python",
+        language: editorLanguage,
         source_code: code,
-        stdin: ""
+        question_id: activeQuestion?.id,
+        function_name: activeQuestion?.function_name,
+        test_cases: activeQuestion?.test_cases,
+        mode,
       });
-      alert(`Tests Passed: ${res.passed}\nOutput: ${res.stdout || "Success"}`);
-    } catch (err) {
-      alert("Code execution failed. Check backend.");
+      setTestResults(res.tests);
+      setTestStdout(res.stdout || "");
+      setTestStderr(res.stderr || "");
+      setTestExecMs(res.execution_time_ms);
+      setRunNumber((n) => n + 1);
+
+      if (mode === "submit" && candidateWorkspace) {
+        setCandidateSubmitResult({
+          questionTitle: (activeQuestion?.title || "Merge overlapping intervals").replace(/^Title:\s*/i, ""),
+          passedCount: res.passed_count,
+          totalCount: res.total_count,
+          executionTimeMs: res.execution_time_ms,
+          passed: res.passed,
+        });
+      }
+
+      if (aiWsRef.current && aiWsRef.current.readyState === WebSocket.OPEN) {
+        aiWsRef.current.send(JSON.stringify({
+          type: "TEST_RESULTS",
+          results: {
+            ...res,
+            questionTitle: (activeQuestion?.title || "Merge overlapping intervals").replace(/^Title:\s*/i, ""),
+          },
+        }));
+      }
+    } catch (err: any) {
+      setTestStderr(err?.message || "Code execution failed. Check backend.");
     } finally {
       setIsRunningCode(false);
     }
   };
 
-    
+  const buildLatestTestContext = () => {
+    if (!testResults || testResults.length === 0) {
+      return "No test run executed yet.";
+    }
+    const passed = testResults.filter((t) => t.status === "passed").length;
+    const failedLines = testResults
+      .filter((t) => t.status === "failed")
+      .map((t) => `- Test ${t.id} (${t.name}): input=${t.input}, expected=${t.expected}, actual=${t.actual}`)
+      .join("\n");
+    return `Score: ${passed}/${testResults.length} passed.${failedLines ? `\nFailing cases:\n${failedLines}` : " All tests passed."}${testStderr ? `\nStderr: ${testStderr}` : ""}`;
+  };
+
   const handleRunNemotron = async (query: string) => {
     setNemotronLoading(true);
     try {
@@ -342,7 +798,7 @@ function WorkspaceContent({
         session_id: sessionId,
         prompt_text: query,
         current_code_snapshot: code,
-        sandbox_error_context: "Run #2 failed on touching endpoints.",
+        sandbox_error_context: buildLatestTestContext(),
       });
       if (res && res.response_text) {
         setNemotronOutput(res.response_text);
@@ -353,7 +809,109 @@ function WorkspaceContent({
       setNemotronLoading(false);
     }
   };
-    
+
+  const handleAskSharedAi = async (query: string) => {
+    if (!query.trim()) return;
+    setSharedAiLoading(true);
+    try {
+      const res = await api.askSharedAi({
+        session_id: sessionId,
+        prompt_text: `Provide a brief, candidate-safe hint without revealing the solution code: ${query.trim()}`,
+        current_code_snapshot: code,
+        sandbox_error_context: buildLatestTestContext(),
+      });
+      const answer = res?.response_text || "No response available.";
+      if (aiWsRef.current && aiWsRef.current.readyState === WebSocket.OPEN) {
+        aiWsRef.current.send(JSON.stringify({
+          type: "SHARED_AI_MESSAGE",
+          prompt: query.trim(),
+          response: answer,
+        }));
+      } else {
+        setSharedMessages((prev) => [...prev, { sender: interviewer ? "INTERVIEWER" : "CANDIDATE", prompt: query.trim(), response: answer }]);
+      }
+      setSharedAiInput("");
+    } catch {
+      // ignore transient AI failure
+    } finally {
+      setSharedAiLoading(false);
+    }
+  };
+
+  const getQuestionStarterForLang = (q: QuestionItem | null, langId: string) => {
+    const cfg = getLanguageConfig(langId);
+    const fnName = q?.function_name || "merge_intervals";
+    if (q?.starters && q.starters[langId]) return q.starters[langId];
+    if (langId === "python" && q?.starter_python) return q.starter_python;
+    if (langId === "javascript" && q?.starter_js) return q.starter_js;
+    if (langId.startsWith("cpp") && q?.starter_cpp) return q.starter_cpp;
+    const combined = `${q?.starter_python || ""} ${q?.starter_js || ""} ${q?.description || ""}`;
+    const kind: "default" | "tree" | "list" = /TreeNode|binary tree/i.test(combined)
+      ? "tree"
+      : /ListNode|linked list/i.test(combined)
+        ? "list"
+        : "default";
+    return cfg.starter(fnName, kind);
+  };
+
+  const handleToggleCodingWindow = () => {
+    const nextOpen = !codingWindowOpen;
+    setCodingWindowOpen(nextOpen);
+    if (aiWsRef.current && aiWsRef.current.readyState === WebSocket.OPEN) {
+      aiWsRef.current.send(JSON.stringify({ type: "TOGGLE_CODING_WINDOW", is_open: nextOpen }));
+    }
+  };
+
+  const handleSelectQuestion = (q: QuestionItem) => {
+    setActiveQuestion(q);
+    localStorage.setItem("intervia_selected_question_id", q.id);
+    setTestResults(undefined);
+    setRunNumber(0);
+    const starter = editorLanguage === "javascript" ? q.starter_js : q.starter_python;
+    if (starter) setCode(starter);
+    if (aiWsRef.current && aiWsRef.current.readyState === WebSocket.OPEN) {
+      aiWsRef.current.send(JSON.stringify({ type: "SET_ACTIVE_QUESTION", question: q }));
+    }
+  };
+
+  const handleEndInterview = async () => {
+    const passedCount = testResults ? testResults.filter((t) => t.status === "passed").length : 0;
+    const totalCount = testResults ? testResults.length : (activeQuestion?.test_cases?.length || 8);
+    const qTitle = (activeQuestion?.title || "Merge overlapping intervals").replace(/^Title:\s*/i, "");
+    const dur = formatElapsed(elapsedSeconds);
+    const summary = {
+      questionTitle: qTitle,
+      passedCount,
+      totalCount,
+      durationFormatted: dur,
+      language: activeLangConfig.label,
+      runNumber,
+      securityAlertCount: securityAlerts.length,
+      endedAt: new Date().toISOString(),
+    };
+    try {
+      localStorage.setItem("intervia_latest_report", JSON.stringify(summary));
+    } catch { }
+    if (aiWsRef.current && aiWsRef.current.readyState === WebSocket.OPEN) {
+      aiWsRef.current.send(JSON.stringify({ type: "END_SESSION", summary }));
+    }
+    try {
+      await api.finalizeReport(sessionId, {
+        question_title: qTitle,
+        language: activeLangConfig.label,
+        duration_formatted: dur,
+        latest_code: code,
+        passed_count: passedCount,
+        total_count: totalCount,
+      });
+    } catch {
+      // Proceed to report view even if finalize call fails
+    }
+    if (activeStreamRef.current) {
+      activeStreamRef.current.getTracks().forEach((t) => t.stop());
+    }
+    navigate("/interviewer/reports/executive");
+  };
 
   const handleStageClarification = (hintText: string) => {
     let cleanHint = hintText;
@@ -361,6 +919,9 @@ function WorkspaceContent({
       cleanHint = hintText.split("\n").slice(1).join(" ").trim();
     }
     setApprovedClarification(cleanHint);
+    if (aiWsRef.current && aiWsRef.current.readyState === WebSocket.OPEN) {
+      aiWsRef.current.send(JSON.stringify({ type: "STAGE_CLARIFICATION", text: cleanHint }));
+    }
     setStagedToast("✓ Staged for candidate sharing");
     setTimeout(() => setStagedToast(""), 3500);
   };
@@ -386,7 +947,7 @@ function WorkspaceContent({
     }
   };
 
-  const showCandidateAIRail = candidateWorkspace && (shared || sharingEnabled) && candidateShowAI;
+  const showCandidateAIRail = candidateWorkspace && (shared || sharingEnabled);
 
   // --- MODIFIED: DYNAMIC SYNC BADGE ---
   const syncBadge = (
@@ -404,67 +965,50 @@ function WorkspaceContent({
 
   const headerActions = (
     <div className="workspace-header-actions">
-      <span className="session-timer">23:48 / 45:00</span>
-      
-      {/* --- NEW: HACKATHON DEMO BUTTON --- */}
-      <button
-        type="button"
-        onClick={handleToggleWifi}
-        style={{
-          background: isWifiOffline ? "#ef4444" : "#1c1c1c",
-          color: isWifiOffline ? "#fff" : "#ccc",
-          border: "1px solid " + (isWifiOffline ? "#ef4444" : "#333"),
-          padding: "6px 12px",
-          borderRadius: "4px",
-          cursor: "pointer",
-          fontSize: "12px",
-          fontWeight: 600,
-          marginRight: "8px"
-        }}
-      >
-        {isWifiOffline ? "🔴 Simulate Wi-Fi Return" : "⚡ Simulate Wi-Fi Drop"}
-      </button>
+      <span className="session-timer">{formatElapsed(elapsedSeconds)} / 45:00</span>
 
       {interviewer ? (
         <>
           <button
             type="button"
-            className={`proctor-chain-badge ${securityAlerts.length > 0 ? "has-alerts" : ""}`}
-            onClick={() => setShowSecurityDrawer(!showSecurityDrawer)}
-            title="View Tamper-Evident HMAC Integrity Chain"
+            className="simulate-violation-btn"
+            onClick={() => setQuestionModalOpen(true)}
+            title="Upload PDF, import URL, or select coding question"
           >
-            <span className="proctor-shield-icon">🛡️</span>
-            <span>Audit Chain ({securityAlerts.length})</span>
+            📚 Questions
           </button>
           <button
             type="button"
             className="simulate-violation-btn"
-            onClick={handleSimulateViolation}
-            title="Simulate candidate tab switch to test anti-cheat detection"
+            onClick={handleToggleCodingWindow}
+            title="Open or close the coding window for both participants"
           >
-            ⚡ Test Tab Switch
+            {codingWindowOpen ? "📹 Video-Only Mode" : "💻 Open Coding Window →"}
           </button>
-          <Button onClick={handleRunCode} disabled={isRunningCode} className="workspace-btn btn-run">
-            {isRunningCode ? "Running..." : "Run tests →"}
-          </Button>
-          <Button secondary className="workspace-btn btn-end" onClick={() => navigate("/interviewer")}>End interview →</Button>
+          {codingWindowOpen && (
+            <Button onClick={() => void handleRunCode("sample")} disabled={isRunningCode} className="workspace-btn btn-run">
+              {isRunningCode ? "Running..." : "Run tests →"}
+            </Button>
+          )}
+          <Button secondary className="workspace-btn btn-end" onClick={handleEndInterview}>End interview →</Button>
         </>
       ) : (
         <>
-          {(shared || sharingEnabled) && (
-            <button
-              type="button"
-              className={`candidate-ai-toggle-btn ${candidateShowAI ? "active" : ""}`}
-              onClick={() => setCandidateShowAI(!candidateShowAI)}
-              title="Toggle shared AI window"
-            >
-              <span className="ai-dot-indicator">●</span> {candidateShowAI ? "Shared AI: ON" : "Shared AI: OFF"}
-            </button>
+          {codingWindowOpen && (
+            <>
+              <Button onClick={() => void handleRunCode("sample")} disabled={isRunningCode} className="candidate-run-btn workspace-btn">
+                {isRunningCode && runMode === "sample" ? "Running..." : "Run tests →"}
+              </Button>
+              <Button
+                secondary
+                onClick={() => void handleRunCode("submit")}
+                disabled={isRunningCode}
+                className="candidate-submit-btn workspace-btn"
+              >
+                {isRunningCode && runMode === "submit" ? "Submitting..." : "Submit code →"}
+              </Button>
+            </>
           )}
-          <Button onClick={handleRunCode} disabled={isRunningCode} className="candidate-run-btn workspace-btn">
-            {isRunningCode ? "Running..." : "Run tests →"}
-          </Button>
-          <Button secondary className="candidate-submit-btn workspace-btn">Submit code →</Button>
         </>
       )}
     </div>
@@ -479,37 +1023,137 @@ function WorkspaceContent({
       headerRight={headerActions}
     >
       <div className={`workspace-grid ${showCandidateAIRail ? "candidate-shared-grid" : ""}`}>
-        {/* Column 1: Shared code and discussion */}
+        {/* Column 1: Video Call First OR Collaborative Coding Window */}
+        {!codingWindowOpen ? (
+          <section className="editor-section">
+            <Panel className="problem-panel">
+              <small>LIVE VIDEO CONVERSATION · DISCUSSION PHASE</small>
+              <h2 style={{ marginTop: 6 }}>Welcome to the live interview room</h2>
+              <p>
+                {interviewer
+                  ? candidateOnline
+                    ? "Candidate is connected in the room. Start with introductions and open the coding window when ready."
+                    : "⏳ Waiting for candidate to join the room. The 45-minute timer will start automatically once both participants are connected."
+                  : interviewerOnline
+                    ? "● Interviewer is in the room on live video & audio. The coding workspace will open here when your interviewer starts the coding exercise."
+                    : "⏳ Waiting for interviewer to join the room. The timer will start once both participants are connected."}
+              </p>
+              {interviewer && activeQuestion && (
+                <div className="clarification-block" style={{ marginBottom: 16 }}>
+                  <small>PREPARED CODING QUESTION</small>
+                  <p className="clarification-text">
+                    <b>{activeQuestion.title}</b> ({activeQuestion.test_cases?.length || 0} test cases ready)
+                  </p>
+                </div>
+              )}
+              {interviewer && (
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                  <Button onClick={handleToggleCodingWindow}>
+                    💻 Open Coding Window →
+                  </Button>
+                  <Button secondary onClick={() => setQuestionModalOpen(true)}>
+                    📚 Upload / Select Question
+                  </Button>
+                </div>
+              )}
+            </Panel>
+          </section>
+        ) : (
         <section className="editor-section">
           <Panel className="problem-panel">
-            <small>
-              INTERVIEWER-ASSIGNED / COLLABORATIVE CODING DISCUSSION
-            </small>
-            <h2>Merge overlapping intervals</h2>
-            <p>
-              Merge closed intervals, including touching endpoints. Return a new
-              list sorted by start without mutating the input.
-            </p>
-            <div className="examples">
-              <code>[[1,3],[2,6],[8,10]] → [[1,6],[8,10]]</code>
-              <code>[[1,3],[3,5]] → [[1,5]]</code>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <small>INTERVIEWER-ASSIGNED / PROBLEM DESCRIPTION</small>
+              {(() => {
+                const desc = activeQuestion?.description || "";
+                const diffMatch = desc.match(/Difficulty:\s*(Easy|Medium|Hard)/i);
+                const diff = diffMatch ? diffMatch[1] : null;
+                return diff ? (
+                  <span className="consent-badge teal">{diff.toUpperCase()}</span>
+                ) : null;
+              })()}
             </div>
+            <h2 style={{ marginTop: 6 }}>
+              {(activeQuestion?.title || "Merge overlapping intervals").replace(/^Title:\s*/i, "")}
+            </h2>
+            <div className="problem-description-body" style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+              {(activeQuestion?.description ||
+                "Merge closed intervals, including touching endpoints. Return a new list sorted by start without mutating the input.")
+                .replace(/Difficulty:\s*(Easy|Medium|Hard)\s*/i, "")
+                .replace(/(Example\s+\d+:|Constraints:)/g, "\n$1")
+                .split("\n")
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .map((line, idx) =>
+                  /^(Example\s+\d+:|Constraints:)/i.test(line) ? (
+                    <div key={idx} style={{ fontWeight: 700, fontSize: 13, color: "#17c3b2", marginTop: 6 }}>
+                      {line}
+                    </div>
+                  ) : (
+                    <p key={idx} style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
+                      {line}
+                    </p>
+                  )
+                )}
+            </div>
+            {((activeQuestion?.examples && activeQuestion.examples.length > 0) || !activeQuestion) && (
+              <div className="examples" style={{ marginTop: 12 }}>
+                {(activeQuestion?.examples && activeQuestion.examples.length > 0
+                  ? activeQuestion.examples
+                  : ["[[1,3],[2,6],[8,10]] → [[1,6],[8,10]]", "[[1,3],[3,5]] → [[1,5]]"]
+                ).map((ex, i) => (
+                  <code key={i}>{ex}</code>
+                ))}
+              </div>
+            )}
           </Panel>
           <Panel className="editor-panel">
             <div className="editor-meta">
-              <span className="editor-file-badge">⌘ solution.py</span>
+              <span className="editor-file-badge">
+                ⌘ {activeLangConfig.file}
+              </span>
               <div className="editor-lang-group">
-                <select aria-label="Programming language" className="editor-lang-select">
-                  <option>Python 3.11</option>
-                  <option>TypeScript</option>
-                  <option>Java 21</option>
+                <select
+                  aria-label="Programming language"
+                  className="editor-lang-select"
+                  value={editorLanguage}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setEditorLanguage(nextId);
+                    const nextCode = getQuestionStarterForLang(activeQuestion, nextId);
+                    setCode(nextCode);
+                    if (aiWsRef.current && aiWsRef.current.readyState === WebSocket.OPEN) {
+                      aiWsRef.current.send(JSON.stringify({ type: "SET_LANGUAGE", language: nextId, code: nextCode }));
+                    }
+                  }}
+                >
+                  {WORKSPACE_LANGUAGES.map((lang) => (
+                    <option key={lang.id} value={lang.id}>
+                      {lang.label}
+                    </option>
+                  ))}
                 </select>
+                <button
+                  type="button"
+                  className="nemotron-chip-btn"
+                  title="Reset editor to starter stub"
+                  onClick={() => {
+                    const nextCode = getQuestionStarterForLang(activeQuestion, editorLanguage);
+                    setCode(nextCode);
+                    if (aiWsRef.current && aiWsRef.current.readyState === WebSocket.OPEN) {
+                      aiWsRef.current.send(JSON.stringify({ type: "SET_LANGUAGE", language: editorLanguage, code: nextCode }));
+                    }
+                  }}
+                >
+                  ↺ Reset
+                </button>
                 <span className="editor-charset">· UTF-8</span>
               </div>
             </div>
             <MonacoEditor
               value={code}
               onChange={setCode}
+              sessionId={sessionId}
+              language={activeLangConfig.monaco}
               preventClipboard={candidateWorkspace}
               onClipboardBlocked={(action) => {
                 securityAuditLogger.append("CLIPBOARD_RESTRICTED", {
@@ -522,21 +1166,47 @@ function WorkspaceContent({
                   timestamp: new Date().toISOString(),
                   details: { action }
                 }).catch(console.error);
+                if (aiWsRef.current && aiWsRef.current.readyState === WebSocket.OPEN) {
+                  aiWsRef.current.send(JSON.stringify({
+                    type: "SECURITY_ALERT",
+                    event_type: "CLIPBOARD_RESTRICTED",
+                    detail: `Candidate attempted ${action} in the code editor.`,
+                    timestamp: new Date().toISOString(),
+                  }));
+                }
               }}
             />
             <div className="editor-footer">
               MONACO / YJS · BOTH PARTICIPANTS SYNCHRONIZED{" "}
-              <span>Ln 10 · Col 19</span>
+              <span>{editorLanguage.toUpperCase()} · LIVE SYNC</span>
             </div>
           </Panel>
-          <TestResultsConsole />
+          <TestResultsConsole
+            tests={testResults}
+            isRunning={isRunningCode}
+            stdout={testStdout}
+            stderr={testStderr}
+            executionTimeMs={testExecMs}
+            runNumber={runNumber}
+            totalAvailable={activeQuestion?.test_cases?.length}
+            runMode={runMode}
+          />
         </section>
+        )}
 
         {/* Column 2: WebRTC / Conversation Rail */}
         <aside className={`workspace-rail conversation-rail ${candidateWorkspace ? "candidate-rail" : ""}`}>
           <div className="rail-heading-row">
             <small>INTERVIEW ROOM / WEBRTC</small>
-            <span className="live-pill">▪ Connected</span>
+            <span className="live-pill">
+              {interviewer
+                ? candidateOnline
+                  ? "▪ Candidate connected"
+                  : "⏳ Waiting for candidate"
+                : interviewerOnline
+                  ? "▪ Interviewer in room"
+                  : "⏳ Waiting for interviewer"}
+            </span>
           </div>
           <Panel className="participant-panel">
             <div className="video-stack">
@@ -573,7 +1243,15 @@ function WorkspaceContent({
               </div>
               <div className="self-video-info">
                 <small>{`MIC ${microphoneEnabled ? "ON" : "OFF"} / CAM ${cameraEnabled ? "ON" : "OFF"} · WEBRTC`}</small>
-                <p>{!cameraEnabled ? "Camera paused by user" : !microphoneEnabled ? "Microphone muted" : "Live webcam feed active · encrypted stream"}</p>
+                <p>
+                  {cameraBusyOnHost
+                    ? "Camera in use by another browser on this PC (local test mode)"
+                    : !cameraEnabled
+                      ? "Camera paused by user"
+                      : !microphoneEnabled
+                        ? "Microphone muted"
+                        : "Live webcam feed active · encrypted stream"}
+                </p>
               </div>
             </div>
 
@@ -605,7 +1283,13 @@ function WorkspaceContent({
               <button
                 type="button"
                 className="end-session"
-                onClick={() => navigate(candidateWorkspace ? "/candidate" : "/interviewer")}
+                onClick={() => {
+                  if (candidateWorkspace) {
+                    navigate("/candidate");
+                  } else {
+                    handleEndInterview();
+                  }
+                }}
               >
                 {candidateWorkspace ? "Leave" : "End session"}
               </button>
@@ -661,9 +1345,7 @@ function WorkspaceContent({
                       </div>
                     ) : (
                       <div className="nemotron-text-stream">
-                        {nemotronOutput.split("\n").map((line, i) => (
-                          <p key={i}>{line}</p>
-                        ))}
+                        <FormattedAIText text={nemotronOutput} />
                       </div>
                     )}
                   </div>
@@ -786,7 +1468,31 @@ function WorkspaceContent({
                 </p>
                 <div className="selected-clarification">
                   <small>SELECTED / APPROVED CLARIFICATION</small>
-                  <p>{approvedClarification}</p>
+                  <div className="clarification-text nemotron-text-stream">
+                    <FormattedAIText text={approvedClarification} />
+                  </div>
+                </div>
+                <div className="shared-ai-messages-box" style={{ marginTop: 12 }}>
+                  <small>CANDIDATE SHARED AI AUDIT ({sharedMessages.length})</small>
+                  {sharedMessages.length === 0 ? (
+                    <p className="preview-note" style={{ margin: 0 }}>
+                      No questions asked by candidate in Shared AI yet.
+                    </p>
+                  ) : (
+                    <div className="shared-ai-messages-list">
+                      {sharedMessages.map((m, idx) => (
+                        <div key={idx} className="shared-ai-msg-item">
+                          <div className="shared-ai-msg-q">
+                            <span className="shared-ai-role-tag">{m.sender}</span>
+                            <span>{m.prompt}</span>
+                          </div>
+                          <div className="shared-ai-msg-a nemotron-text-stream">
+                            <FormattedAIText text={m.response} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </Panel>
             </>
@@ -803,18 +1509,63 @@ function WorkspaceContent({
               </div>
               
               <div className="clarification-block">
-                <small>23:40 / APPROVED CLARIFICATION</small>
-                <p className="clarification-text">
-                  {approvedClarification}
-                </p>
+                <small>INTERVIEWER-APPROVED CLARIFICATION</small>
+                <div className="clarification-text nemotron-text-stream">
+                  <FormattedAIText text={approvedClarification} />
+                </div>
               </div>
 
               <div className="technical-feedback-box">
-                <small>TECHNICAL FEEDBACK</small>
+                <small>LIVE TEST TELEMETRY</small>
                 <p>
-                  Run #2 verifies 6 of 8 tests. Review equality at the boundary; the latest edit has not been evaluated.
+                  {testResults && testResults.length > 0
+                    ? `Run #${runNumber}: ${testResults.filter((t) => t.status === "passed").length} of ${testResults.length} tests passing.`
+                    : "Run tests to see live sandbox feedback."}
                 </p>
               </div>
+
+              {sharedMessages.length > 0 && (
+                <div className="shared-ai-messages-box">
+                  <small>SHARED AI CONVERSATION</small>
+                  <div className="shared-ai-messages-list">
+                    {sharedMessages.map((m, idx) => (
+                      <div key={idx} className="shared-ai-msg-item">
+                        <div className="shared-ai-msg-q">
+                          <span className="shared-ai-role-tag">{m.sender}</span>
+                          <span>{m.prompt}</span>
+                        </div>
+                        <div className="shared-ai-msg-a nemotron-text-stream">
+                          <FormattedAIText text={m.response} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <form
+                className="nemotron-prompt-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleAskSharedAi(sharedAiInput);
+                }}
+              >
+                <input
+                  type="text"
+                  className="nemotron-prompt-input"
+                  placeholder="Ask Shared AI a clarification..."
+                  value={sharedAiInput}
+                  onChange={(e) => setSharedAiInput(e.target.value)}
+                  disabled={sharedAiLoading}
+                />
+                <button
+                  type="submit"
+                  className="nemotron-run-btn"
+                  disabled={sharedAiLoading || !sharedAiInput.trim()}
+                >
+                  {sharedAiLoading ? "..." : "Ask →"}
+                </button>
+              </form>
 
               <p className="ai-disclaimer">
                 The interviewer controls visibility. This approved clarification is visible to both participants. AI does not change your code or decide the interview outcome.
@@ -1075,7 +1826,246 @@ function WorkspaceContent({
         </div>
       )}
 
+      {candidateWorkspace && sessionEndedSummary && (
+        <div className="anti-cheat-modal-backdrop" role="dialog" aria-modal="true" style={{ zIndex: 10001 }}>
+          <div
+            className="anti-cheat-modal"
+            style={{ maxWidth: 480, width: "90vw", border: "1px solid #17c3b2", textAlign: "center" }}
+          >
+            <div style={{ fontSize: 34, marginBottom: 8 }}>✅</div>
+            <small style={{ color: "#17c3b2", fontFamily: "IBM Plex Mono, monospace", letterSpacing: "0.08em" }}>
+              SESSION COMPLETED BY INTERVIEWER
+            </small>
+            <h2 style={{ margin: "8px 0 10px", fontSize: 22 }}>Interview Ended</h2>
+            <p style={{ fontSize: 14, lineHeight: 1.55, margin: "0 0 18px", color: "#e2e8f0" }}>
+              Your interviewer has concluded the session for <b>{sessionEndedSummary.questionTitle || "this interview"}</b>.
+              Your candidate feedback report is ready.
+            </p>
+            <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+              <Button onClick={() => navigate("/candidate/reports/detail")}>
+                View My Report →
+              </Button>
+              <Button secondary onClick={() => navigate("/candidate")}>
+                Back to Dashboard
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {candidateWorkspace && cameraProctorWarning && !isDisqualified && (
+        <div
+          className="anti-cheat-modal-backdrop"
+          role="alertdialog"
+          aria-modal="true"
+          style={{ zIndex: 10000 }}
+        >
+          <div
+            className="anti-cheat-modal"
+            style={{
+              maxWidth: 460,
+              width: "90vw",
+              border: "1px solid #ef4444",
+              textAlign: "center",
+            }}
+          >
+            <div style={{ fontSize: 34, marginBottom: 8 }}>📷</div>
+            <small style={{ color: "#f87171", fontFamily: "IBM Plex Mono, monospace", letterSpacing: "0.08em" }}>
+              PROCTOR CAMERA WARNING
+            </small>
+            <h2 style={{ margin: "8px 0 10px", fontSize: 20 }}>{cameraProctorWarning.title}</h2>
+            <p style={{ fontSize: 14, lineHeight: 1.55, margin: "0 0 18px", color: "#e2e8f0" }}>
+              {cameraProctorWarning.detail}
+            </p>
+            <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+              {!cameraEnabled && (
+                <Button onClick={toggleCamera}>
+                  Turn Camera On →
+                </Button>
+              )}
+              <Button secondary onClick={() => setCameraProctorWarning(null)}>
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {candidateWorkspace && candidateSubmitResult && (
+        <div
+          className="anti-cheat-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setCandidateSubmitResult(null)}
+          style={{ zIndex: 10000 }}
+        >
+          <div
+            className="anti-cheat-modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxWidth: 460,
+              width: "90vw",
+              border: `1px solid ${candidateSubmitResult.passed ? "#10b981" : "#f59e0b"}`,
+              textAlign: "center",
+            }}
+          >
+            <div style={{ fontSize: 34, marginBottom: 8 }}>
+              {candidateSubmitResult.passed ? "✅" : "⚠️"}
+            </div>
+            <small
+              style={{
+                color: candidateSubmitResult.passed ? "#34d399" : "#fbbf24",
+                fontFamily: "IBM Plex Mono, monospace",
+                letterSpacing: "0.08em",
+              }}
+            >
+              {candidateSubmitResult.passed ? "SUBMISSION ACCEPTED" : "SUBMISSION EVALUATED"}
+            </small>
+            <h2 style={{ margin: "8px 0 10px", fontSize: 21 }}>
+              {candidateSubmitResult.passedCount} / {candidateSubmitResult.totalCount} Tests Passed
+            </h2>
+            <p style={{ fontSize: 14, lineHeight: 1.55, margin: "0 0 18px", color: "#e2e8f0" }}>
+              <b>{candidateSubmitResult.questionTitle}</b> evaluated all {candidateSubmitResult.totalCount} sample &amp; hidden test cases in{" "}
+              {candidateSubmitResult.executionTimeMs} ms. Results have been shared with your interviewer.
+            </p>
+            <Button onClick={() => setCandidateSubmitResult(null)}>
+              View Test Console →
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {interviewer && liveAlertPopup && (
+        <div
+          className="anti-cheat-modal-backdrop"
+          role="alertdialog"
+          aria-modal="true"
+          onClick={() => setLiveAlertPopup(null)}
+          style={{ zIndex: 10000 }}
+        >
+          <div
+            className="anti-cheat-modal"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxWidth: 480,
+              width: "90vw",
+              border: `1px solid ${liveAlertPopup.kind === "security" ? "#ef4444" : "#17c3b2"}`,
+              textAlign: "center",
+            }}
+          >
+            <div style={{ fontSize: 32, marginBottom: 8 }}>
+              {liveAlertPopup.kind === "security" ? "🚨" : liveAlertPopup.kind === "submit" ? "📤" : "🤖"}
+            </div>
+            <small
+              style={{
+                color: liveAlertPopup.kind === "security" ? "#f87171" : "#17c3b2",
+                fontFamily: "IBM Plex Mono, monospace",
+                letterSpacing: "0.08em",
+              }}
+            >
+              {liveAlertPopup.kind === "security"
+                ? "PROCTOR SECURITY ALERT"
+                : liveAlertPopup.kind === "submit"
+                  ? "CANDIDATE CODE SUBMISSION"
+                  : "CANDIDATE SHARED AI ACTIVITY"}
+            </small>
+            <h2 style={{ margin: "8px 0 10px", fontSize: 20 }}>
+              {liveAlertPopup.title.replace(/^[🤖🚨📤]\s*/, "")}
+            </h2>
+            <p style={{ fontSize: 14, lineHeight: 1.55, margin: "0 0 18px", color: "#e2e8f0" }}>
+              {liveAlertPopup.detail}
+            </p>
+            <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+              {liveAlertPopup.kind === "submit" && (
+                <Button
+                  onClick={() => {
+                    setLiveAlertPopup(null);
+                    setQuestionModalOpen(true);
+                  }}
+                >
+                  📚 Assign Next Question →
+                </Button>
+              )}
+              <Button secondary={liveAlertPopup.kind === "submit"} onClick={() => setLiveAlertPopup(null)}>
+                Got it →
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {interviewer && (
+        <QuestionManagerModal
+          open={questionModalOpen}
+          onClose={() => setQuestionModalOpen(false)}
+          activeQuestionId={activeQuestion?.id}
+          onSelectQuestion={handleSelectQuestion}
+        />
+      )}
     </Page>
+  );
+}
+
+function FormattedAIText({ text }: { text: string }) {
+  const renderInline = (line: string) => {
+    const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    return parts.map((part, idx) => {
+      if (part.startsWith("**") && part.endsWith("**")) {
+        return <strong key={idx}>{part.slice(2, -2)}</strong>;
+      }
+      if (part.startsWith("`") && part.endsWith("`")) {
+        return (
+          <code key={idx} className="ai-inline-code">
+            {part.slice(1, -1)}
+          </code>
+        );
+      }
+      return <span key={idx}>{part}</span>;
+    });
+  };
+
+  const lines = text.split("\n").filter((raw) => !/^\s*\|?[\s:-]+\|[\s|:-]*$/.test(raw));
+
+  return (
+    <>
+      {lines.map((raw, i) => {
+        const trimmed = raw.trim();
+        if (!trimmed) return null;
+
+        if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+          const cells = trimmed
+            .slice(1, -1)
+            .split("|")
+            .map((c) => c.trim())
+            .filter(Boolean);
+          return (
+            <div key={i} className="ai-bullet-line">
+              <span className="ai-bullet-dot">•</span>
+              <span>{renderInline(cells.join(" — "))}</span>
+            </div>
+          );
+        }
+
+        if (/^#{1,4}\s+/.test(trimmed)) {
+          return (
+            <div key={i} className="ai-section-heading">
+              {renderInline(trimmed.replace(/^#{1,4}\s+/, ""))}
+            </div>
+          );
+        }
+
+        if (/^[*•-]\s+/.test(trimmed)) {
+          return (
+            <div key={i} className="ai-bullet-line">
+              <span className="ai-bullet-dot">•</span>
+              <span>{renderInline(trimmed.replace(/^[*•-]\s+/, ""))}</span>
+            </div>
+          );
+        }
+
+        return <p key={i}>{renderInline(trimmed)}</p>;
+      })}
+    </>
   );
 }
 
