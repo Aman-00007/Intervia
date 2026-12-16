@@ -4,7 +4,7 @@ export type Screen =
   | "landing"
   | "test-gallery"
   | "admin-login" | "candidate-login" | "admin-registration" | "candidate-registration"
-  | "join" | "interviewer-dashboard" | "create-interview" | "manage-interview"
+  | "join" | "interviewer-dashboard" | "create-interview" | "manage-interview" | "interviewer-questions"
   | "candidate-dashboard" | "consent" | "resume" | "lobby" | "interviewer-workspace"
   | "candidate-hidden" | "candidate-shared" | "recovery" | "candidate-reports"
   | "candidate-report" | "interviewer-reports" | "executive-summary";
@@ -19,6 +19,7 @@ const routes: Record<string, Screen> = {
   "/candidate/register": "candidate-registration",
   "/join": "join",
   "/interviewer": "interviewer-dashboard",
+  "/interviewer/questions": "interviewer-questions",
   "/interviewer/create": "create-interview",
   "/interviewer/manage": "manage-interview",
   "/candidate": "candidate-dashboard",

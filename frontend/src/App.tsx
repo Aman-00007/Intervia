@@ -7,6 +7,7 @@ import { AuthView } from "./features/auth/AuthView";
 import { DashboardView } from "./features/dashboard/DashboardView";
 import { OnboardingView } from "./features/onboarding/OnboardingView";
 import { WorkspaceView } from "./features/workspace/WorkspaceView";
+import { QuestionsPage } from "./features/workspace/QuestionManagerModal";
 import { ReportsView } from "./features/reports/ReportsView";
 import { TestGallery } from "./features/test/TestGallery";
 import { LandingView } from "./features/landing/LandingView";
@@ -76,6 +77,7 @@ export function App() {
 }
 
 function ScreenView({ screen, theme }: { screen: Screen; theme: "light" | "dark" }) {
+  if (screen === "interviewer-questions") return <QuestionsPage />;
   if (["join", "consent", "resume", "lobby"].includes(screen)) return <OnboardingView screen={screen as "join" | "consent" | "resume" | "lobby"} />;
   if (["interviewer-dashboard", "create-interview", "manage-interview", "candidate-dashboard"].includes(screen)) {
     return <DashboardView screen={screen as "interviewer-dashboard" | "create-interview" | "manage-interview" | "candidate-dashboard"} />;

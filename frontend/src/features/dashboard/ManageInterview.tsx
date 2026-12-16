@@ -19,8 +19,6 @@ export function ManageInterview() {
   const [recordingPolicy, setRecordingPolicy] = useState("Audio, video & session events");
   const [consentRequired, setConsentRequired] = useState(true);
   const [bufferPolicy, setBufferPolicy] = useState("5 minutes · IndexedDB");
-  const [language, setLanguage] = useState("Python 3.11");
-  const [environment, setEnvironment] = useState("Monaco / collaborative");
 
   const [aiVisible, setAiVisible] = useState(getCandidateAIVisibility);
   const [inviteResent, setInviteResent] = useState(false);
@@ -35,6 +33,16 @@ export function ManageInterview() {
 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingName, setEditingName] = useState("");
+
+  const allocatedMinutes = activities.reduce((sum, act) => sum + (parseInt(act.time, 10) || 0), 0);
+  const scheduledMinutes = parseInt(duration, 10) || 45;
+  const computedEndTime = (() => {
+    const [hh, mm] = startTime.split(":").map((n) => parseInt(n, 10) || 0);
+    const totalMins = hh * 60 + mm + allocatedMinutes;
+    const endH = Math.floor((totalMins / 60) % 24);
+    const endM = totalMins % 60;
+    return `${String(endH).padStart(2, "0")}:${String(endM).padStart(2, "0")}`;
+  })();
 
   const toggleAIVisibility = () => {
     const next = !aiVisible;
@@ -112,7 +120,9 @@ export function ManageInterview() {
         </div>
 
         <div className="banner-time-col">
-          <strong className="banner-datetime">28 Oct 2026 · 10:00–10:45 UTC</strong>
+          <strong className="banner-datetime">
+            28 Oct 2026 · {startTime}–{computedEndTime} {timezone}
+          </strong>
           <small className="banner-subtext">ROOM OPENS 28 OCT AT 09:50 UTC</small>
         </div>
 
@@ -239,7 +249,9 @@ export function ManageInterview() {
                   Edit time allocations and reorder the conversation. The agenda is shared with participants.
                 </p>
               </div>
-              <span className="allocation-pill">▪ 45 / 45 minutes allocated</span>
+              <span className="allocation-pill">
+                ▪ {allocatedMinutes} / {scheduledMinutes} minutes allocated
+              </span>
             </div>
 
             <div className="activity-list">
@@ -307,55 +319,9 @@ export function ManageInterview() {
                 Add activity +
               </button>
               <span className="activity-total-label">
-                TOTAL 45 MIN / ENDS AT 10:45 UTC
+                TOTAL {allocatedMinutes} MIN / ENDS AT {computedEndTime} {timezone}
               </span>
             </div>
-          </Panel>
-
-          {/* Card 3: Coding environment */}
-          <Panel className="manage-panel coding-panel">
-            <div className="panel-header-title">
-              <h2>Coding environment</h2>
-            </div>
-
-            <div className="manage-two-col-row">
-              <label className="manage-field">
-                <small>LANGUAGE</small>
-                <select
-                  value={language}
-                  onChange={(e) => setLanguage(e.target.value)}
-                  className="manage-select"
-                >
-                  <option value="Python 3.11">Python 3.11 ▾</option>
-                  <option value="TypeScript / Node 20">TypeScript / Node 20 ▾</option>
-                  <option value="Go 1.22">Go 1.22 ▾</option>
-                  <option value="Rust 1.77">Rust 1.77 ▾</option>
-                  <option value="Java 21">Java 21 ▾</option>
-                </select>
-              </label>
-
-              <label className="manage-field">
-                <small>ENVIRONMENT</small>
-                <select
-                  value={environment}
-                  onChange={(e) => setEnvironment(e.target.value)}
-                  className="manage-select"
-                >
-                  <option value="Monaco / collaborative">Monaco / collaborative ▾</option>
-                  <option value="VS Code Web">VS Code Web ▾</option>
-                  <option value="Terminal / Vim">Terminal / Vim ▾</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="coding-meta-row">
-              <span className="coding-meta-k">Code execution</span>
-              <span className="coding-meta-v">Judge0 / deterministic remote runs</span>
-            </div>
-
-            <p className="form-note">
-              The interviewer introduces coding discussion during the live conversation. Yjs keeps the shared document synchronized.
-            </p>
           </Panel>
         </div>
 

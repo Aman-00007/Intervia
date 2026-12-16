@@ -5,6 +5,7 @@ import { getCandidateAIVisibility, setCandidateAIVisibility } from "../../core/i
 import { Button, DataTable, Field, Page, Panel, Status } from "../../shared/components/UI";
 import { ManageInterview } from "./ManageInterview";
 import { api } from "../../api";
+import { QuestionItem } from "../workspace/QuestionManagerModal";
 
 export function DashboardView({ screen }: { screen: Extract<Screen, "interviewer-dashboard" | "create-interview" | "manage-interview" | "candidate-dashboard"> }) {
   if (screen === "candidate-dashboard") return <Page className="candidate-dashboard-page" eyebrow="YOUR INTERVIEWS / C-7K2" title="Your next conversation."><p className="page-intro">View invitations, finish session setup and return to feedback from earlier interviews.</p><div className="two-col candidate-hero-grid"><Panel className="candidate-session-card"><div className="panel-heading"><small>TODAY / IV-2048</small><small className="status">■ Invitation accepted</small></div><h2>Backend engineering</h2><p>27 Oct 2026 · 14:00–14:45 UTC · 45 minutes</p><p>A human-led technical discussion with collaborative coding in Python 3.11.</p><div className="callout"><span><b>Your invitation is verified.</b><small>Join takes you through consent and device checks first.</small></span><Button onClick={() => navigate("/candidate/consent")}>Join interview →</Button></div></Panel><Panel className="session-setup-card"><h2>Session setup</h2><div className="setup-status-row"><span>Invitation</span><b>Verified</b></div><div className="setup-status-row"><span>Privacy consent</span><b>Review required</b></div><div className="setup-status-row"><span>Resume</span><b>Not yet reviewed</b></div><div className="setup-status-row"><span>Microphone & camera</span><b>Check required</b></div><p className="setup-explanation">No recording is active. Complete these checks before entering the live conversation.</p><button className="text-button" onClick={() => navigate("/candidate/consent")}>Review privacy & devices →</button></Panel></div><DataTable candidate title="Previous interviews" rows={["IV-2039 / C-7K2 | API design discussion | 22 Oct 2026 · 10:00 UTC | Ready", "IV-2021 / C-7K2 | Data modeling discussion | 14 Oct 2026 · 11:00 UTC | Ready", "IV-2007 / C-7K2 | Python services discussion | 07 Oct 2026 · 09:00 UTC | Ready"]} /><div className="two-col candidate-info-grid"><Panel><h2>A clear connection</h2><p>Choose your microphone and camera during session setup. A local 8-minute buffer helps retain work if the connection drops.</p><button className="text-button">Device help ↗</button></Panel><Panel><h2>Feedback that stays useful</h2><p>Your own reports include constructive feedback and code evidence. Interviewer-only notes remain private.</p><button className="text-button" onClick={() => navigate("/candidate/reports")}>All reports / previous reports →</button></Panel></div></Page>;
@@ -15,6 +16,7 @@ export function DashboardView({ screen }: { screen: Extract<Screen, "interviewer
 
 function InterviewerDashboard() {
   const [copyLinkToast, setCopyLinkToast] = useState("");
+  const [selectedQuestion, setSelectedQuestion] = useState<QuestionItem | null>(null);
   
   // --- NEW: Backend State ---
   const [dashboardData, setDashboardData] = useState<any>(null);
@@ -23,6 +25,14 @@ function InterviewerDashboard() {
     api.getInterviewerDashboard()
       .then(data => setDashboardData(data))
       .catch(err => console.error("Failed to load dashboard", err));
+    api.listQuestions()
+      .then((res) => {
+        const savedId = localStorage.getItem("intervia_selected_question_id");
+        const list = res.questions || [];
+        const match = list.find((q: QuestionItem) => q.id === savedId) || list[0] || null;
+        setSelectedQuestion(match);
+      })
+      .catch(() => {});
   }, []);
 
   // --- NEW: Format Backend Data for DataTable ---
@@ -81,7 +91,10 @@ function InterviewerDashboard() {
             <small className="status">■ Live now</small>
           </div>
           <h2>Backend engineering</h2>
-          <p>C-7K2 · Python 3.11 · 45-minute interview</p>
+          <p>
+            C-7K2 · Python 3.11 · 45-minute interview
+            {selectedQuestion ? ` · Question: ${selectedQuestion.title}` : ""}
+          </p>
           <small>27 OCT 2026 / 14:00–14:45 UTC</small>
           <div className="callout">
             <span>Candidate connected · interviewer room open</span>

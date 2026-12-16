@@ -183,6 +183,12 @@ export function AppShell({
                     INTERVIEWS
                   </a>
                   <a
+                    className={screen === "interviewer-questions" ? "active nav-link-purple" : ""}
+                    onClick={() => navigate("/interviewer/questions")}
+                  >
+                    QUESTIONS
+                  </a>
+                  <a
                     className={
                       screen.includes("reports") || screen === "executive-summary"
                         ? "active nav-link-purple"
