@@ -213,11 +213,32 @@ export function AppShell({
 
           <div className="topbar-right-actions">
             {!entry && !auth && (
-              <span
-                className={`role-pill ${candidate ? "candidate-pill" : "admin-pill"}`}
-              >
-                {roleLabel}
-              </span>
+              <>
+                <span
+                  className={`role-pill ${candidate ? "candidate-pill" : "admin-pill"}`}
+                >
+                  {roleLabel}
+                </span>
+                <button
+                  type="button"
+                  className="theme-toggle-btn"
+                  style={{ width: "auto", padding: "0 10px", fontSize: "11px", fontWeight: 600 }}
+                  onClick={() => {
+                    const target = candidate ? "/candidate/login" : "/admin/login";
+                    [
+                      "intervia_token",
+                      "intervia_user",
+                      "intervia_invite_code",
+                      "intervia_invite_role",
+                      "intervia_invite_duration",
+                      "intervia_session_id",
+                    ].forEach((k) => localStorage.removeItem(k));
+                    navigate(target);
+                  }}
+                >
+                  Log out
+                </button>
+              </>
             )}
 
             <button
