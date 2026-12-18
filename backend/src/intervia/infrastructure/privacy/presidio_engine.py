@@ -1,5 +1,6 @@
 import re
 from presidio_analyzer import AnalyzerEngine, RecognizerRegistry, PatternRecognizer, Pattern
+from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig
 
@@ -114,7 +115,18 @@ class PrivacyEngine:
         self.registry.add_recognizer(roll_recognizer)
         self.registry.add_recognizer(github_recognizer)
 
-        self.analyzer = AnalyzerEngine(registry=self.registry)
+        import spacy
+
+        model_name = "en_core_web_sm" if spacy.util.is_package("en_core_web_sm") else (
+            "en_core_web_lg" if spacy.util.is_package("en_core_web_lg") else "en_core_web_sm"
+        )
+        nlp_engine = NlpEngineProvider(
+            nlp_configuration={
+                "nlp_engine_name": "spacy",
+                "models": [{"lang_code": "en", "model_name": model_name}],
+            }
+        ).create_engine()
+        self.analyzer = AnalyzerEngine(registry=self.registry, nlp_engine=nlp_engine)
         self.anonymizer = AnonymizerEngine()
 
     @staticmethod
