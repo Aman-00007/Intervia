@@ -4812,14 +4812,14 @@ footer,
 }
 
 .landing-brand .brand-logo {
-  width: 22px;
-  height: 22px;
+  width: 30px;
+  height: 30px;
   object-fit: contain;
 }
 
 .landing-brand .brand-name {
   font-family: 'Inter', sans-serif;
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: #ffffff;
@@ -4956,6 +4956,95 @@ footer,
 .landing-page.light .landing-nav-actions .theme-toggle-btn:hover {
   color: #000000;
   border-color: #9ca3af;
+}
+
+/* Modern Dark/Light Pill Toggle */
+.theme-toggle-pill {
+  position: relative;
+  width: 54px;
+  height: 28px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid #2b3040;
+  background: #131620;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.theme-toggle-pill:hover {
+  border-color: #525870;
+  box-shadow: 0 0 0 2px rgba(168, 85, 247, 0.14);
+}
+
+.theme-toggle-pill.is-light {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.theme-toggle-pill.is-light:hover {
+  border-color: #94a3b8;
+  box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.16);
+}
+
+.theme-toggle-track {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+
+.theme-icon {
+  width: 13px;
+  height: 13px;
+  transition: color 0.2s ease, opacity 0.2s ease;
+}
+
+.theme-toggle-pill.is-dark .theme-icon.sun {
+  color: #64748b;
+  opacity: 0.65;
+}
+
+.theme-toggle-pill.is-dark .theme-icon.moon {
+  color: #e9d5ff;
+  opacity: 1;
+}
+
+.theme-toggle-pill.is-light .theme-icon.sun {
+  color: #ffffff;
+  opacity: 1;
+}
+
+.theme-toggle-pill.is-light .theme-icon.moon {
+  color: #94a3b8;
+  opacity: 0.7;
+}
+
+.theme-toggle-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #06e6d4 0%, #a855f7 100%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1), background 0.2s ease;
+  z-index: 1;
+}
+
+.theme-toggle-pill.is-dark .theme-toggle-thumb {
+  transform: translateX(26px);
+}
+
+.theme-toggle-pill.is-light .theme-toggle-thumb {
+  transform: translateX(0);
+  background: linear-gradient(135deg, #06b6d4 0%, #8b5cf6 100%);
+  box-shadow: 0 1px 4px rgba(139, 92, 246, 0.3);
 }
 
 /* Main Constrained Container */
@@ -7384,15 +7473,15 @@ footer,
 
 .brand .brand-logo,
 .brand img {
-  width: 22px;
-  height: 22px;
+  width: 30px;
+  height: 30px;
   object-fit: contain;
 }
 
 .brand .brand-name,
 .brand span {
   font-family: 'Inter', sans-serif;
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: #ffffff;
