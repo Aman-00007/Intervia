@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#0B0E14" />
+  <rect x="2" y="2" width="60" height="60" rx="12" stroke="#262B38" stroke-width="2" />
+  <!-- Left / Interviewer node (Purple) -->
+  <rect x="14" y="14" width="12" height="12" rx="3" fill="#A855F7" />
+  <!-- Center bridge / Zero-PII barrier -->
+  <rect x="26" y="26" width="12" height="12" rx="3" fill="#E2E8F0" />
+  <!-- Right / Candidate node (Emerald) -->
+  <rect x="38" y="38" width="12" height="12" rx="3" fill="#10B981" />
+  <!-- Code bracket accents -->
+  <path d="M18 42L13 46L18 50" stroke="#A855F7" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M46 14L51 18L46 22" stroke="#10B981" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+</svg>
