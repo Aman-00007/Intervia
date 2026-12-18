@@ -20,24 +20,28 @@ export function AppShell({
   const auth = screen.includes("login") || screen.includes("registration");
   const contextual = !auth && !entry;
 
+  const inviteCode = localStorage.getItem("intervia_invite_code") || "";
+  const inviteRole = (localStorage.getItem("intervia_invite_role") || "TECHNICAL INTERVIEW").toUpperCase();
+  const hasInvite = Boolean(inviteCode);
+
   const contextText =
     screen === "interviewer-reports"
       ? "REPORTS / RESTRICTED HIRING TEAM ACCESS"
       : screen === "executive-summary"
-        ? "IV-2048 / C-7K2 · BACKEND ENGINEERING"
+        ? `${inviteCode || "SESSION"} · ${inviteRole}`
         : screen === "manage-interview"
-          ? "IV-2051 / C-9M4 · BACKEND ENGINEERING"
+          ? "MANAGE INTERVIEW"
           : screen.startsWith("interviewer")
             ? screen.includes("workspace")
-              ? "IV-2048 / C-7K2 / BACKEND ENGINEERING"
+              ? `${inviteCode || "LIVE SESSION"} / ${inviteRole}`
               : "INTERVIEW MANAGEMENT / TEAM WORKSPACE"
             : screen.startsWith("candidate")
               ? screen.includes("reports")
-                ? "C-7K2 / MY REPORTS"
+                ? `${inviteCode || "CANDIDATE"} / MY REPORTS`
                 : screen.includes("workspace") || screen === "lobby"
-                  ? "IV-2048 / C-7K2 / BACKEND ENGINEERING"
-                  : "C-7K2 / MY INTERVIEWS"
-              : "IV-2048 / C-7K2 / BACKEND ENGINEERING";
+                  ? `${inviteCode || "SESSION"} / ${inviteRole}`
+                  : `${inviteCode || "CANDIDATE"} / MY INTERVIEWS`
+              : "INTERVIA WORKSPACE";
 
   const contextDate =
     screen === "manage-interview"
@@ -155,15 +159,19 @@ export function AppShell({
                   )}
                   <a
                     className={candidateNavActive("setup") ? "active nav-link-green" : ""}
-                    onClick={() => navigate("/candidate/consent")}
+                    style={hasInvite ? undefined : { opacity: 0.45, cursor: "not-allowed" }}
+                    title={hasInvite ? "Session Setup" : "Verify an invitation code first"}
+                    onClick={() => hasInvite && navigate("/candidate/consent")}
                   >
-                    SESSION SETUP
+                    {hasInvite ? "SESSION SETUP" : "🔒 SESSION SETUP"}
                   </a>
                   <a
                     className={candidateNavActive("workspace") ? "active nav-link-green" : ""}
-                    onClick={() => navigate("/candidate/workspace")}
+                    style={hasInvite ? undefined : { opacity: 0.45, cursor: "not-allowed" }}
+                    title={hasInvite ? "Workspace" : "Verify an invitation code first"}
+                    onClick={() => hasInvite && navigate("/candidate/workspace")}
                   >
-                    WORKSPACE
+                    {hasInvite ? "WORKSPACE" : "🔒 WORKSPACE"}
                   </a>
                   {!isDesktop && (
                     <a

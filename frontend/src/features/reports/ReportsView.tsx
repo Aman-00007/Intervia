@@ -44,30 +44,7 @@ interface CandidateReportItem {
   complexity: string;
 }
 
-const FALLBACK_CANDIDATE_REPORTS: CandidateReportItem[] = [
-  {
-    id: "IV-2048",
-    candidateId: "C-7K2",
-    title: "Loopholes & Prosperity (Merge overlapping intervals)",
-    completedAt: "27 OCT 2026 · 14:48 UTC",
-    dateKey: "2026-10",
-    status: "Ready",
-    tests: "8 / 8",
-    duration: "42:18",
-    complexity: "O(n log n)",
-  },
-  {
-    id: "IV-1024",
-    candidateId: "C-7K2",
-    title: "API design discussion",
-    completedAt: "24 OCT 2026 · 18:05 UTC",
-    dateKey: "2026-10",
-    status: "Ready",
-    tests: "8 / 8",
-    duration: "38:40",
-    complexity: "O(n)",
-  },
-];
+const FALLBACK_CANDIDATE_REPORTS: CandidateReportItem[] = [];
 
 interface InterviewerReportItem {
   id: string;
@@ -79,17 +56,7 @@ interface InterviewerReportItem {
   statusKey: "all" | "pending" | "evaluated" | "archived";
 }
 
-const FALLBACK_INTERVIEWER_REPORTS: InterviewerReportItem[] = [
-  {
-    id: "IV-2039",
-    candidateId: "C-7K2",
-    interview: "API design discussion",
-    completedAt: "22 Oct 2026 · 10:00 UTC",
-    dateKey: "2026-10",
-    status: "Ready · evaluated",
-    statusKey: "evaluated",
-  },
-];
+const FALLBACK_INTERVIEWER_REPORTS: InterviewerReportItem[] = [];
 
 /* =========================================================================
    Main View Router
@@ -139,25 +106,23 @@ function CandidateReportsCenter({ dark }: { dark: boolean }) {
     api.getStudentReport(sessionId)
       .then((data) => {
         setFeaturedReport(data);
-        // If backend returns valid data, prepend it to the mock data for the demo
-        if (data && data.session_id) {
-          setReportsData((prev) => [
+        if (data && data.session_id && (data.question_title || (data.total_count ?? 0) > 0)) {
+          setReportsData([
             {
               id: data.session_id.substring(0, 8),
-              candidateId: "C-7K2",
-              title: "Loopholes & Prosperity (Backend)",
+              candidateId: localStorage.getItem("intervia_invite_code") || "CANDIDATE",
+              title: data.question_title || "Interview Assessment",
               completedAt: new Date().toLocaleDateString(),
-              dateKey: "2026-10",
+              dateKey: new Date().toISOString().slice(0, 7),
               status: "Ready",
-              tests: "8 / 8",
-              duration: "42:18",
-              complexity: "O(n log n)",
+              tests: `${data.passed_count ?? 0} / ${data.total_count ?? 0}`,
+              duration: data.duration_formatted || "00:00",
+              complexity: data.time_complexity || "—",
             },
-            ...prev
           ]);
         }
       })
-      .catch((err) => console.error("Failed to load student report", err));
+      .catch(() => setFeaturedReport(null));
   }, [sessionId]);
 
   const filteredReports = useMemo(() => {
@@ -198,25 +163,37 @@ function CandidateReportsCenter({ dark }: { dark: boolean }) {
       <div className="reports-top-grid">
         <Panel className="featured-report-card">
           <div className="card-top-meta">
-            <span className="session-tag">LATEST / {sessionId.substring(0, 8)} / C-7K2</span>
-            <span className="report-ready-badge">▪ Report ready</span>
+            <span className="session-tag">
+              LATEST / {sessionId.substring(0, 8)} / {localStorage.getItem("intervia_invite_code") || "CANDIDATE"}
+            </span>
+            <span className="report-ready-badge">
+              {featuredReport?.question_title ? "▪ Report ready" : "▪ Pending session"}
+            </span>
           </div>
 
-          <h2 className="report-main-title">Loopholes & Prosperity</h2>
-          <p className="report-sub-title">Backend engineering · Merge overlapping intervals</p>
-          <p className="report-time-meta">Completed recently · Python 3.11</p>
+          <h2 className="report-main-title">
+            {featuredReport?.question_title ? "Loopholes & Prosperity" : "No completed report yet"}
+          </h2>
+          <p className="report-sub-title">
+            {featuredReport?.question_title || "Complete an interview session to generate your feedback report."}
+          </p>
+          <p className="report-time-meta">
+            {featuredReport?.language ? `Completed · ${featuredReport.language}` : "Awaiting session submission"}
+          </p>
 
           <div className="metrics-summary-strip">
             <div className="metric-box">
-              <span className="metric-val">{featuredReport?.final_tests || "8 / 8"}</span>
+              <span className="metric-val">
+                {featuredReport?.total_count !== undefined ? `${featuredReport.passed_count ?? 0} / ${featuredReport.total_count}` : "—"}
+              </span>
               <span className="metric-lbl">FINAL TESTS</span>
             </div>
             <div className="metric-box">
-              <span className="metric-val">{featuredReport?.duration || "42:18"}</span>
+              <span className="metric-val">{featuredReport?.duration_formatted || "—"}</span>
               <span className="metric-lbl">DURATION</span>
             </div>
             <div className="metric-box">
-              <span className="metric-val">{featuredReport?.time_complexity || "O(n log n)"}</span>
+              <span className="metric-val">{featuredReport?.time_complexity || "—"}</span>
               <span className="metric-lbl">TIME COMPLEXITY</span>
             </div>
           </div>
@@ -594,27 +571,28 @@ function InterviewerReportsCenter({ dark }: { dark: boolean }) {
 
   // --- NEW: Backend State ---
   const [reportsData, setReportsData] = useState<InterviewerReportItem[]>(FALLBACK_INTERVIEWER_REPORTS);
+  const [execReport, setExecReport] = useState<any>(null);
   const sessionId = getActiveReportSessionId();
 
   useEffect(() => {
     api.getExecutiveReport(sessionId)
       .then((data) => {
-        if (data) {
-          setReportsData((prev) => [
+        setExecReport(data);
+        if (data && (data.question_title || (data.total_count ?? 0) > 0)) {
+          setReportsData([
             {
               id: sessionId.substring(0, 8),
-              candidateId: "C-7K2",
-              interview: "Backend engineering",
+              candidateId: localStorage.getItem("intervia_invite_code") || "CANDIDATE",
+              interview: data.question_title || "Technical Assessment",
               completedAt: new Date().toLocaleDateString(),
-              dateKey: "2026-10",
+              dateKey: new Date().toISOString().slice(0, 7),
               status: "Ready · evaluated",
               statusKey: "evaluated",
             },
-            ...prev
           ]);
         }
       })
-      .catch((err) => console.error("Failed to load exec report", err));
+      .catch(() => setExecReport(null));
   }, [sessionId]);
 
   const filteredReports = useMemo(() => {
@@ -655,20 +633,30 @@ function InterviewerReportsCenter({ dark }: { dark: boolean }) {
       <div className="reports-top-grid">
         <Panel className="featured-report-card interviewer-featured-card">
           <div className="card-top-meta">
-            <span className="session-tag">CURRENT / {sessionId.substring(0, 8)} / C-7K2</span>
+            <span className="session-tag">CURRENT / {sessionId.substring(0, 8)}</span>
             <span className="report-ready-badge interviewer-badge">
-              ▪ Executive summary ready
+              {execReport?.question_title ? "▪ Executive summary ready" : "▪ Pending session"}
             </span>
           </div>
 
-          <h2 className="report-main-title">Backend engineering</h2>
-          <p className="report-sub-title">Merge overlapping intervals · Python 3.11</p>
-          <p className="report-time-meta">Completed recently · 42:18 duration</p>
+          <h2 className="report-main-title">
+            {execReport?.question_title || "No completed session report yet"}
+          </h2>
+          <p className="report-sub-title">
+            {execReport?.language ? `${execReport.language}` : "Run or conclude a session to view telemetry."}
+          </p>
+          <p className="report-time-meta">
+            {execReport?.duration_formatted ? `Duration: ${execReport.duration_formatted}` : "—"}
+          </p>
 
           <div className="interviewer-meta-lines">
             <div className="meta-line-row">
               <span className="meta-line-lbl">Final execution</span>
-              <span className="meta-line-val">Run #4 · 8 / 8 passed</span>
+              <span className="meta-line-val">
+                {execReport?.total_count !== undefined
+                  ? `${execReport.passed_count ?? 0} / ${execReport.total_count} passed`
+                  : "—"}
+              </span>
             </div>
             <div className="meta-line-row">
               <span className="meta-line-lbl">Human evaluation</span>
