@@ -172,25 +172,26 @@ function InterviewerDashboard() {
       .catch(() => {});
   }, []);
 
-  // --- NEW: Format Backend Data for DataTable ---
-  const upcomingRows = dashboardData?.upcoming_interviews?.map((i: any) => {
-    const candidateId = i.id ? `C-${i.id.substring(0, 3).toUpperCase()}` : "C-XXX";
-    const date = new Date(i.scheduled_at).toLocaleString();
-    return `${i.code} / ${candidateId} | ${i.role_title} · ${i.duration_minutes} min | ${date} | ${i.status}`;
-  }) || [
-    "IV-2051 / C-9M4 | Backend engineering · 45 min | 28 Oct 2026 · 10:00 UTC | Delivered · awaiting reply",
-    "IV-2054 / C-3P8 | Platform engineering · 60 min | 29 Oct 2026 · 15:00 UTC | Accepted",
-  ];
+  const upcomingList = Array.isArray(dashboardData?.upcoming_interviews) ? dashboardData.upcoming_interviews : [];
+  const previousList = Array.isArray(dashboardData?.previous_interviews) ? dashboardData.previous_interviews : [];
+  const featured = upcomingList[0] || null;
+  const pendingInvite = upcomingList.find((i: any) => String(i.status || "").toLowerCase() !== "accepted") || featured;
 
-  const previousRows = dashboardData?.previous_interviews?.map((i: any) => {
-    const candidateId = i.id ? `C-${i.id.substring(0, 3).toUpperCase()}` : "C-XXX";
-    const date = new Date(i.scheduled_at).toLocaleString();
-    return `${i.code} / ${candidateId} | ${i.role_title} | ${date} | ${i.status}`;
-  }) || [
-    "IV-2039 / C-7K2 | API design discussion | 22 Oct 2026 · 10:00 UTC | Ready",
-    "IV-2026 / C-5N1 | Backend engineering | 19 Oct 2026 · 09:00 UTC | Ready",
-    "IV-2018 / C-2R6 | Platform engineering | 15 Oct 2026 · 13:00 UTC | Ready",
-  ];
+  const upcomingRows = upcomingList.length > 0
+    ? upcomingList.map((i: any) => {
+        const candidateId = i.id ? `C-${i.id.substring(0, 3).toUpperCase()}` : "C-XXX";
+        const date = i.scheduled_at ? new Date(i.scheduled_at).toLocaleString() : "TBD";
+        return `${i.code} / ${candidateId} | ${i.role_title} · ${i.duration_minutes} min | ${date} | ${i.status}`;
+      })
+    : ["No upcoming interviews scheduled | — | — | —"];
+
+  const previousRows = previousList.length > 0
+    ? previousList.map((i: any) => {
+        const candidateId = i.id ? `C-${i.id.substring(0, 3).toUpperCase()}` : "C-XXX";
+        const date = i.scheduled_at ? new Date(i.scheduled_at).toLocaleString() : "TBD";
+        return `${i.code} / ${candidateId} | ${i.role_title} | ${date} | ${i.status}`;
+      })
+    : ["No previous interviews yet | — | — | —"];
 
   const handleCopyInvite = (code: string) => {
     const inviteUrl = `${window.location.origin}/candidate/login?invite=${code}`;
@@ -223,62 +224,88 @@ function InterviewerDashboard() {
     >
       <div className="two-col">
         <Panel className="featured-session">
-          <div className="panel-heading">
-            <small>IN PROGRESS / IV-2048</small>
-            <small className="status">■ Live now</small>
-          </div>
-          <h2>Backend engineering</h2>
-          <p>
-            C-7K2 · Python 3.11 · 45-minute interview
-            {selectedQuestion ? ` · Question: ${selectedQuestion.title}` : ""}
-          </p>
-          <small>27 OCT 2026 / 14:00–14:45 UTC</small>
-          <div className="callout">
-            <span>Candidate connected · interviewer room open</span>
-            <div className="callout-actions-row">
-              <Button onClick={() => navigate("/interviewer/workspace")}>
-                Join now →
-              </Button>
-              <button
-                type="button"
-                className="copy-invite-link-btn"
-                onClick={() => handleCopyInvite("IV-2048")}
-                title="Copy candidate invitation link to clipboard"
-              >
-                📋 Copy invite link
-              </button>
-            </div>
-          </div>
+          {featured ? (
+            <>
+              <div className="panel-heading">
+                <small>NEXT SESSION / {featured.code}</small>
+                <small className="status">■ {featured.status || "Scheduled"}</small>
+              </div>
+              <h2>{featured.role_title || "Technical Interview"}</h2>
+              <p>
+                {featured.duration_minutes || 45}-minute interview
+                {selectedQuestion ? ` · Question: ${selectedQuestion.title}` : ""}
+              </p>
+              <small>{featured.scheduled_at ? new Date(featured.scheduled_at).toLocaleString() : "Ready to start"}</small>
+              <div className="callout">
+                <span>Interviewer room ready for {featured.code}</span>
+                <div className="callout-actions-row">
+                  <Button
+                    onClick={() => {
+                      localStorage.setItem("intervia_invite_code", featured.code);
+                      localStorage.setItem("intervia_invite_role", featured.role_title || "Technical Interview");
+                      if (featured.session_id) localStorage.setItem("intervia_session_id", featured.session_id);
+                      navigate("/interviewer/workspace");
+                    }}
+                  >
+                    Join now →
+                  </Button>
+                  <button
+                    type="button"
+                    className="copy-invite-link-btn"
+                    onClick={() => handleCopyInvite(featured.code)}
+                    title="Copy candidate invitation link to clipboard"
+                  >
+                    📋 Copy invite link
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="panel-heading">
+                <small>NO ACTIVE SESSION</small>
+              </div>
+              <h2>No interview scheduled yet</h2>
+              <p>Create an interview to generate a candidate invitation code and open a live room.</p>
+              <div className="callout">
+                <span>Ready to schedule your next candidate</span>
+                <Button onClick={() => navigate("/interviewer/create")}>Create interview →</Button>
+              </div>
+            </>
+          )}
           {copyLinkToast && <div className="copy-link-toast-pill">{copyLinkToast}</div>}
         </Panel>
         <Panel>
           <h2>Invitation management</h2>
           <div className="summary-list">
-            {/* --- NEW: Dynamic Metrics --- */}
             <span>
-              Upcoming sessions <b>{dashboardData?.metrics?.upcoming_sessions ?? "2"} scheduled</b>
+              Upcoming sessions <b>{dashboardData?.metrics?.upcoming_sessions ?? 0} scheduled</b>
             </span>
             <span>
-              Invitations delivered <b>{dashboardData?.metrics?.invitations_delivered ?? "2"} / {dashboardData?.metrics?.invitations_delivered ?? "2"}</b>
+              Invitations delivered <b>{dashboardData?.metrics?.invitations_delivered ?? 0} / {dashboardData?.metrics?.invitations_delivered ?? 0}</b>
             </span>
             <span>
-              Awaiting response <b>{dashboardData?.metrics?.awaiting_response ?? "1"} invitation</b>
+              Awaiting response <b>{dashboardData?.metrics?.awaiting_response ?? 0} invitation(s)</b>
             </span>
           </div>
           <p>
-            IV-2051 is delivered but not yet accepted. Send a reminder without exposing the invitation code.
+            {pendingInvite
+              ? `${pendingInvite.code} is ready. Share the invitation link or manage invitations below.`
+              : "No pending invitations yet."}
           </p>
           <div className="invite-management-actions">
             <button className="text-button" onClick={() => navigate("/interviewer/manage")}>
               Manage invitations →
             </button>
-            <button
-              type="button"
-              className="text-button copy-link-text-btn"
-              onClick={() => handleCopyInvite("IV-2051")}
-            >
-              📋 Copy link for IV-2051
-            </button>
+            {pendingInvite && (
+              <button
+                type="button"
+                className="text-button copy-link-text-btn"
+                onClick={() => handleCopyInvite(pendingInvite.code)}
+              >
+                📋 Copy link for {pendingInvite.code}
+              </button>
+            )}
           </div>
         </Panel>
       </div>
