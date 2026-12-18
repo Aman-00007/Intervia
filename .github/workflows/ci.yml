@@ -37,6 +37,9 @@ jobs:
           APP_ENV: test
           JWT_SECRET_KEY: ci-test-jwt-secret-key-32-chars-min
           AES_MASTER_KEY_HEX: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          NEBIUS_API_KEY: ci-dummy-nebius-key
+          VAULT_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/vault_test
+          OPS_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/ops_test
         run: pytest -v
 
   frontend-build:
