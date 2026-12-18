@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { navigate } from "../../core/router";
 import { Page, Panel } from "../../shared/components/UI";
-import { api } from "../../api"; // Added API import
+import { api, getWsUrl } from "../../api"; // Added API import
 
 export function LobbyScreen() {
   const [micMuted, setMicMuted] = useState(false);
@@ -23,7 +23,7 @@ export function LobbyScreen() {
 
   // --- NEW: Connect to WebRTC Signaling to check if Interviewer is present ---
   useEffect(() => {
-    const ws = new WebSocket(`ws://localhost:8000/v1/workspace/ws/webrtc/${sessionId}`);
+    const ws = new WebSocket(getWsUrl(`/v1/workspace/ws/webrtc/${sessionId}`));
     
     ws.onopen = () => {
       console.log("Connected to Lobby Signaling");
