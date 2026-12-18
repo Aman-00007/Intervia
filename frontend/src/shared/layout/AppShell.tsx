@@ -95,8 +95,19 @@ export function AppShell({
               navigate(candidate ? "/candidate" : "/interviewer");
             }}
           >
-            <img src="/assets/block-mark.svg" alt="" className="brand-logo" />
-            <span className="brand-name">Intervia</span>
+            <img src="/favicon.png" alt="Intervia" className="brand-logo" style={{ borderRadius: "6px" }} />
+            <span className="brand-name">
+              Inter
+              <span
+                style={{
+                  background: "linear-gradient(90deg, #06E6D4 0%, #3B82F6 50%, #A855F7 100%)",
+                  WebkitBackgroundClip: "text",
+                  WebkitTextFillColor: "transparent",
+                }}
+              >
+                via
+              </span>
+            </span>
           </button>
 
           {entry ? (
@@ -221,8 +232,17 @@ export function AppShell({
                 </span>
                 <button
                   type="button"
-                  className="theme-toggle-btn"
-                  style={{ width: "auto", padding: "0 10px", fontSize: "11px", fontWeight: 600 }}
+                  style={{
+                    height: "28px",
+                    padding: "0 11px",
+                    fontSize: "11px",
+                    fontWeight: 600,
+                    borderRadius: "999px",
+                    border: "1px solid var(--border, #2e2e2e)",
+                    background: "transparent",
+                    color: "var(--muted, #a1a1aa)",
+                    cursor: "pointer",
+                  }}
                   onClick={() => {
                     const target = candidate ? "/candidate/login" : "/admin/login";
                     [
@@ -243,11 +263,21 @@ export function AppShell({
 
             <button
               type="button"
-              className="theme-toggle-btn"
+              className={`theme-toggle-pill ${theme === "light" ? "is-light" : "is-dark"}`}
               onClick={() => onThemeChange(theme === "light" ? "dark" : "light")}
               aria-label="Toggle theme"
+              title={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
             >
-              {theme === "light" ? "☼" : "☾"}
+              <span className="theme-toggle-track">
+                <svg className="theme-icon sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+                <svg className="theme-icon moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                </svg>
+              </span>
+              <span className="theme-toggle-thumb" />
             </button>
           </div>
         </div>
