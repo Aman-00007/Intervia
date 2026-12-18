@@ -359,7 +359,7 @@ export function LandingView({
               <div className="desktop-download-card">
                 <div className="download-card-header">
                   <div className="app-brand-badge">
-                    <img src="/assets/block-mark.svg" alt="" className="app-icon" />
+                    <img src="/favicon.png" alt="Intervia" className="app-icon" style={{ borderRadius: "6px" }} />
                     <div className="app-version-info">
                       <span className="app-name">Intervia Desktop Client</span>
                       <span className="app-ver">Version 1.4.2 · Secure Proctored Edition</span>

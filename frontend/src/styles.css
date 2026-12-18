@@ -5047,6 +5047,26 @@ footer,
   box-shadow: 0 1px 4px rgba(139, 92, 246, 0.3);
 }
 
+.exit-desktop-sim-btn {
+  margin-left: 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.exit-desktop-sim-btn:hover {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: #f87171;
+  color: #ffffff;
+}
+
 /* Main Constrained Container */
 .landing-main-container {
   max-width: 1440px;

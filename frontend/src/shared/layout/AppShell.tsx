@@ -121,7 +121,7 @@ export function AppShell({
                     className="exit-desktop-sim-btn"
                     onClick={() => {
                       localStorage.removeItem("intervia_desktop_mode");
-                      navigate("/");
+                      window.location.href = "/";
                     }}
                     title="Exit simulated desktop mode and return to web landing page"
                   >

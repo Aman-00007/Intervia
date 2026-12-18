@@ -41,18 +41,16 @@ function Join() {
       
       if (res && res.valid) {
         sessionStorage.setItem("active_interview_code", trimmed);
+        localStorage.setItem("intervia_invite_code", trimmed);
+        if (res.role_title) localStorage.setItem("intervia_invite_role", res.role_title);
+        if (res.duration_minutes) localStorage.setItem("intervia_invite_duration", String(res.duration_minutes));
+        if (res.session_id) localStorage.setItem("intervia_session_id", res.session_id);
         navigate("/candidate/consent");
       } else {
         setError(res?.message || "Invalid or expired interview code.");
       }
-    } catch (err) {
-      // HACKATHON FALLBACK: If backend fails, still let the demo code through
-      if (trimmed === "IV-2048") {
-        sessionStorage.setItem("active_interview_code", trimmed);
-        navigate("/candidate/consent");
-      } else {
-        setError("Could not verify code. Please check your connection.");
-      }
+    } catch {
+      setError("Invalid or expired invitation code. Please check with your interviewer.");
     } finally {
       setIsVerifying(false);
     }
@@ -124,15 +122,6 @@ function Join() {
             Use the code exactly as provided. If it’s invalid or expired, check
             the invitation or request a new code from your recruiter.
           </p>
-          {!code && (
-            <button
-              type="button"
-              className="demo-code-btn"
-              onClick={handleQuickDemo}
-            >
-              Use demo code IV-2048
-            </button>
-          )}
         </div>
 
         <button
