@@ -8,10 +8,147 @@ import { api } from "../../api";
 import { QuestionItem } from "../workspace/QuestionManagerModal";
 
 export function DashboardView({ screen }: { screen: Extract<Screen, "interviewer-dashboard" | "create-interview" | "manage-interview" | "candidate-dashboard"> }) {
-  if (screen === "candidate-dashboard") return <Page className="candidate-dashboard-page" eyebrow="YOUR INTERVIEWS / C-7K2" title="Your next conversation."><p className="page-intro">View invitations, finish session setup and return to feedback from earlier interviews.</p><div className="two-col candidate-hero-grid"><Panel className="candidate-session-card"><div className="panel-heading"><small>TODAY / IV-2048</small><small className="status">■ Invitation accepted</small></div><h2>Backend engineering</h2><p>27 Oct 2026 · 14:00–14:45 UTC · 45 minutes</p><p>A human-led technical discussion with collaborative coding in Python 3.11.</p><div className="callout"><span><b>Your invitation is verified.</b><small>Join takes you through consent and device checks first.</small></span><Button onClick={() => navigate("/candidate/consent")}>Join interview →</Button></div></Panel><Panel className="session-setup-card"><h2>Session setup</h2><div className="setup-status-row"><span>Invitation</span><b>Verified</b></div><div className="setup-status-row"><span>Privacy consent</span><b>Review required</b></div><div className="setup-status-row"><span>Resume</span><b>Not yet reviewed</b></div><div className="setup-status-row"><span>Microphone & camera</span><b>Check required</b></div><p className="setup-explanation">No recording is active. Complete these checks before entering the live conversation.</p><button className="text-button" onClick={() => navigate("/candidate/consent")}>Review privacy & devices →</button></Panel></div><DataTable candidate title="Previous interviews" rows={["IV-2039 / C-7K2 | API design discussion | 22 Oct 2026 · 10:00 UTC | Ready", "IV-2021 / C-7K2 | Data modeling discussion | 14 Oct 2026 · 11:00 UTC | Ready", "IV-2007 / C-7K2 | Python services discussion | 07 Oct 2026 · 09:00 UTC | Ready"]} /><div className="two-col candidate-info-grid"><Panel><h2>A clear connection</h2><p>Choose your microphone and camera during session setup. A local 8-minute buffer helps retain work if the connection drops.</p><button className="text-button">Device help ↗</button></Panel><Panel><h2>Feedback that stays useful</h2><p>Your own reports include constructive feedback and code evidence. Interviewer-only notes remain private.</p><button className="text-button" onClick={() => navigate("/candidate/reports")}>All reports / previous reports →</button></Panel></div></Page>;
+  if (screen === "candidate-dashboard") return <CandidateDashboard />;
   if (screen === "create-interview") return <CreateInterview />;
   if (screen === "manage-interview") return <ManageInterview />;
   return <InterviewerDashboard />;
+}
+
+function CandidateDashboard() {
+  const [inviteCode, setInviteCode] = useState<string>(() => localStorage.getItem("intervia_invite_code") || "");
+  const [inviteRole, setInviteRole] = useState<string>(() => localStorage.getItem("intervia_invite_role") || "");
+  const [inviteDuration, setInviteDuration] = useState<number>(() => Number(localStorage.getItem("intervia_invite_duration") || 45));
+  const [codeInput, setCodeInput] = useState("");
+  const [verifyError, setVerifyError] = useState("");
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [previousRows, setPreviousRows] = useState<string[]>([]);
+
+  useEffect(() => {
+    const sid = localStorage.getItem("intervia_session_id");
+    if (!sid) return;
+    api.getStudentReport(sid)
+      .then((r: any) => {
+        if (!r || !r.problem_title) return;
+        const score = `${r.passed_cases ?? 0}/${r.total_cases ?? 0} passed`;
+        setPreviousRows([`${sid.slice(0, 8)} | ${r.problem_title} | Completed | ${score}`]);
+      })
+      .catch(() => setPreviousRows([]));
+  }, []);
+
+  const handleVerifyInvite = async () => {
+    const trimmed = codeInput.trim().toUpperCase();
+    if (!trimmed) return;
+    setIsVerifying(true);
+    setVerifyError("");
+    try {
+      const res = await api.verifyInviteCode(trimmed);
+      if (res?.valid) {
+        const roleTitle = res.role_title || "Technical Interview";
+        const dur = Number(res.duration_minutes || 45);
+        localStorage.setItem("intervia_invite_code", trimmed);
+        localStorage.setItem("intervia_invite_role", roleTitle);
+        localStorage.setItem("intervia_invite_duration", String(dur));
+        if (res.session_id) localStorage.setItem("intervia_session_id", res.session_id);
+        setInviteCode(trimmed);
+        setInviteRole(roleTitle);
+        setInviteDuration(dur);
+      } else {
+        setVerifyError("Invalid or expired invitation code.");
+      }
+    } catch (err: any) {
+      setVerifyError(err?.message || "Could not verify invitation code.");
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const hasInvite = Boolean(inviteCode);
+
+  return (
+    <Page
+      className="candidate-dashboard-page"
+      eyebrow={hasInvite ? `YOUR INTERVIEWS / ${inviteCode}` : "YOUR INTERVIEWS"}
+      title="Your next conversation."
+    >
+      <p className="page-intro">
+        View your verified invitation, complete consent &amp; device setup, and review past reports.
+      </p>
+      <div className="two-col candidate-hero-grid">
+        <Panel className="candidate-session-card">
+          {hasInvite ? (
+            <>
+              <div className="panel-heading">
+                <small>INVITE / {inviteCode}</small>
+                <small className="status">■ Invitation verified</small>
+              </div>
+              <h2>{inviteRole || "Technical Interview"}</h2>
+              <p>{inviteDuration} minutes · Live collaborative coding &amp; discussion</p>
+              <div className="callout">
+                <span>
+                  <b>Your invitation is verified.</b>
+                  <small>Join takes you through consent and device checks first.</small>
+                </span>
+                <Button onClick={() => navigate("/candidate/consent")}>Join interview →</Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="panel-heading">
+                <small>NO ACTIVE INVITATION</small>
+              </div>
+              <h2>Enter your invitation code</h2>
+              <p>Paste the invitation code shared by your interviewer (e.g. C-7K2) to unlock your interview room.</p>
+              <div style={{ display: "flex", gap: "8px", marginTop: "12px" }}>
+                <input
+                  type="text"
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value)}
+                  placeholder="Enter invite code (e.g. C-7K2)"
+                  style={{ flex: 1, padding: "10px 12px", borderRadius: "6px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }}
+                />
+                <Button onClick={handleVerifyInvite} disabled={isVerifying || !codeInput.trim()}>
+                  {isVerifying ? "Verifying..." : "Verify →"}
+                </Button>
+              </div>
+              {verifyError && <p style={{ color: "var(--danger, #f87171)", marginTop: "8px", fontSize: "13px" }}>{verifyError}</p>}
+            </>
+          )}
+        </Panel>
+        <Panel className="session-setup-card">
+          <h2>Session setup</h2>
+          <div className="setup-status-row"><span>Invitation</span><b>{hasInvite ? "Verified" : "Pending code"}</b></div>
+          <div className="setup-status-row"><span>Privacy consent</span><b>Review required</b></div>
+          <div className="setup-status-row"><span>Resume</span><b>Not yet reviewed</b></div>
+          <div className="setup-status-row"><span>Microphone &amp; camera</span><b>Check required</b></div>
+          <p className="setup-explanation">No recording is active. Complete these checks before entering the live conversation.</p>
+          <button
+            className="text-button"
+            disabled={!hasInvite}
+            onClick={() => navigate("/candidate/consent")}
+          >
+            Review privacy &amp; devices →
+          </button>
+        </Panel>
+      </div>
+      <DataTable
+        candidate
+        title="Previous interviews"
+        rows={previousRows.length > 0 ? previousRows : ["No completed interviews yet | — | — | —"]}
+      />
+      <div className="two-col candidate-info-grid">
+        <Panel>
+          <h2>A clear connection</h2>
+          <p>Choose your microphone and camera during session setup. A local 8-minute buffer helps retain work if the connection drops.</p>
+          <button className="text-button">Device help ↗</button>
+        </Panel>
+        <Panel>
+          <h2>Feedback that stays useful</h2>
+          <p>Your own reports include constructive feedback and code evidence. Interviewer-only notes remain private.</p>
+          <button className="text-button" onClick={() => navigate("/candidate/reports")}>All reports / previous reports →</button>
+        </Panel>
+      </div>
+    </Page>
+  );
 }
 
 function InterviewerDashboard() {

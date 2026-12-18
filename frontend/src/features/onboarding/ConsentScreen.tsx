@@ -1006,7 +1006,7 @@ export function ConsentScreen() {
                                         >
                                           ↺ Reset & Speak again
                                         </button>
-                                        {!speechDetected && (
+                                        {import.meta.env.DEV && !speechDetected && (
                                           <button
                                             type="button"
                                             className="smarthire-override-btn"
