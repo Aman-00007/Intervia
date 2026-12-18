@@ -57,6 +57,20 @@ export function App() {
       } else {
         navigate("/candidate/login");
       }
+      return;
+    }
+
+    // Lock candidate setup & workspace behind verified invitation code
+    const candidateLockedScreens: Screen[] = [
+      "consent",
+      "resume",
+      "lobby",
+      "candidate-hidden",
+      "candidate-shared",
+      "recovery",
+    ];
+    if (token && candidateLockedScreens.includes(screen) && !localStorage.getItem("intervia_invite_code")) {
+      navigate("/candidate");
     }
   }, [screen, path]);
 
