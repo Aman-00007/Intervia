@@ -67,6 +67,9 @@ redis_data/
 minio_data/
 tmp_uploads/
 temp_reports/
+backend/.question_bank.json
+backend/.session_reports.json
+supabase/.temp/
 
 # ==========================================
 # 5. IDE & OS FILES
