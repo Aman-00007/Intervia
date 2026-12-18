@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../../api";
+import { api, getWsUrl } from "../../api";
 import { Screen } from "../../core/models/screens";
 import { navigate } from "../../core/router";
 import { Button, Page, Panel } from "../../shared/components/UI";
@@ -184,7 +184,7 @@ function WorkspaceContent({
 
     const connectSockets = () => {
       if (closedByCleanup) return;
-      const aiWs = new WebSocket(`ws://localhost:8000/v1/workspace/ws/ai/${sessionId}/${role}`);
+      const aiWs = new WebSocket(getWsUrl(`/v1/workspace/ws/ai/${sessionId}/${role}`));
       aiWsRef.current = aiWs;
 
       aiWs.onopen = () => {
@@ -348,7 +348,7 @@ function WorkspaceContent({
         }
       };
 
-      webrtcWs = new WebSocket(`ws://localhost:8000/v1/workspace/ws/webrtc/${sessionId}`);
+      webrtcWs = new WebSocket(getWsUrl(`/v1/workspace/ws/webrtc/${sessionId}`));
     };
 
     connectSockets();

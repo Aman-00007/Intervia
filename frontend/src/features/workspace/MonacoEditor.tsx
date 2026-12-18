@@ -1,5 +1,6 @@
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { useEffect, useState, useRef } from "react";
+import { getWsUrl } from "../../api";
 
 function getAppTheme(): "light" | "dark" {
   const app = document.querySelector(".app");
@@ -32,7 +33,7 @@ export function MonacoEditor({
   // Connect to Yjs / Workspace Code Sync WebSocket
   useEffect(() => {
     const activeSessionId = sessionId || localStorage.getItem("intervia_session_id") || "00000000-0000-4000-8000-000000000000";
-    const ws = new WebSocket(`ws://localhost:8000/v1/workspace/ws/yjs/${activeSessionId}`);
+    const ws = new WebSocket(getWsUrl(`/v1/workspace/ws/yjs/${activeSessionId}`));
     wsRef.current = ws;
 
     ws.onmessage = (event) => {

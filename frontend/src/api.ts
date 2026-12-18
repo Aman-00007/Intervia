@@ -1,6 +1,12 @@
 // src/services/api.ts (or wherever your api.ts is located)
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000").replace(/\/+$/, "");
+
+export function getWsUrl(path: string): string {
+  const wsBase = API_BASE.replace(/^https:\/\//i, "wss://").replace(/^http:\/\//i, "ws://");
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return `${wsBase}${normalizedPath}`;
+}
 
 // --- Types ---
 export type ConsentPayload = {
