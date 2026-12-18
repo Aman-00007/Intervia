@@ -1,7 +1,7 @@
 # src/intervia/domains/stage_a_onboarding/repository.py
 import uuid
+from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.dialects.postgresql import insert
 
 from intervia.domains.stage_a_onboarding.models import (
     CandidateIdentity, 
@@ -16,12 +16,17 @@ class OnboardingRepository:
         self.session = session
 
     async def create_candidate_identity(self, user_id: uuid.UUID, data: OnboardingRequest) -> CandidateIdentity:
-        """Saves the real identity, or updates it if it already exists."""
-        # 1. Check if the candidate already exists
-        existing_candidate = await self.session.get(CandidateIdentity, user_id)
+        """Saves the real identity, or updates it if user_id or real_email already exists."""
+        stmt = select(CandidateIdentity).where(
+            or_(
+                CandidateIdentity.user_id == user_id,
+                CandidateIdentity.real_email == data.real_email,
+            )
+        )
+        res = await self.session.execute(stmt)
+        existing_candidate = res.scalar_one_or_none()
         
         if existing_candidate:
-            # Update the existing record
             existing_candidate.real_full_name = data.real_full_name
             existing_candidate.real_email = data.real_email
             existing_candidate.real_phone = data.real_phone
